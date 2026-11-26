@@ -7,10 +7,11 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { component } from "../conformance/lib.mjs";
+import { test } from "vitest";
+
+import { component, componentFiles } from "../conformance/lib.mjs";
 import { EXAMPLE_CONFIG } from "./config.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -30,8 +31,15 @@ for (const [name, config] of Object.entries(EXAMPLE_CONFIG)) {
         // Bare imports in the test resolve through the example's own dependencies.
         await symlink(join(example, "node_modules"), join(work, "node_modules"), "dir");
         await cp(join(example, "package.json"), join(work, "package.json"));
+        // What the example's build generated and its test imports, where the test expects it.
+        if (config.build.keep) {
+            await cp(componentFiles(name), work, { recursive: true });
+        }
         const target = join(work, e2e);
-        await writeFile(target, config.retarget(await readFile(join(example, e2e), "utf8"), SERVE));
+        // The runtimes the test starts are JavaScript hosts that need JSPI; serve.mjs only starts
+        // the Rust host, and a Node.js without the flag refuses to start at all.
+        const source = (await readFile(join(example, e2e), "utf8")).replaceAll(/["']--experimental-wasm-jspi["'],\s*/g, "");
+        await writeFile(target, config.retarget(source, SERVE));
 
         const child = spawn(process.execPath, ["--test", "--test-reporter=spec", target], {
             cwd: work,

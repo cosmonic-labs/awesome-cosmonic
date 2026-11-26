@@ -1,7 +1,8 @@
 // Jco: packages/jco/test/node/child-process.js, "componentizes and calls through the opt-in Node
 // host". The children are real host processes, so `node` must be on the PATH the guest sees.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { test } from "vitest";
 
 import { component, invoke } from "./lib.mjs";
 

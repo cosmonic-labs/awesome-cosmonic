@@ -6,7 +6,8 @@
 // refused as unavailable (see src/hosts/inspector.rs) and Jco's expectations cannot be met: the
 // test is kept, as a TODO, so the gap stays visible.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { test } from "vitest";
 
 import { Session, component } from "./lib.mjs";
 
@@ -26,7 +27,8 @@ async function report(options) {
     }
 }
 
-test("node:inspector with the interface granted", { todo: "no inspector protocol backend in this host" }, async () => {
+// Expected to fail: this host has no inspector protocol backend.
+test.fails("node:inspector with the interface granted", async () => {
     const { results, notified } = await report({ grant: "inspector" });
     assert.equal(results.evalValue, 42);
     assert.equal(results.badMethod, "ERR_INVALID_ARG_TYPE");

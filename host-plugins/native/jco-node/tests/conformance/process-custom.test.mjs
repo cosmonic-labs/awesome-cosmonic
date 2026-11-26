@@ -3,7 +3,8 @@
 // fails the call; here the embedder is jco-node-run, which reports the exit request instead of
 // returning, while its caller and other instances carry on.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { test } from "vitest";
 
 import { Session, component } from "./lib.mjs";
 

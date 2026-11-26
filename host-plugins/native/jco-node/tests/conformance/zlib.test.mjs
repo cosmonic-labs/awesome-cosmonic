@@ -1,6 +1,7 @@
 // Jco: packages/jco/test/node/zlib.js, "node:zlib runs with Node and deny providers in %s".
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { test } from "vitest";
 
 import { component, Session } from "./lib.mjs";
 

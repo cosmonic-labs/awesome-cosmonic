@@ -3,7 +3,8 @@
 // local request via direct" (fixture node-http and its peer.js).
 import assert from "node:assert/strict";
 import http from "node:http";
-import { test } from "node:test";
+
+import { test } from "vitest";
 
 import { component, invoke, Session } from "./lib.mjs";
 

@@ -3,8 +3,9 @@
 // As in Node, a worker is a fresh process running the same component: the runner forks by
 // running itself again (see `--cluster-worker-invoke`), and the two talk over a socket pair.
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+
+import { test } from "vitest";
 
 import { Session, component, invoke } from "./lib.mjs";
 

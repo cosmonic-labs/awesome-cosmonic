@@ -7,7 +7,8 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { join } from "node:path";
-import { test } from "node:test";
+
+import { test } from "vitest";
 
 import { JCO_DIR, Session, component } from "./lib.mjs";
 

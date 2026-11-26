@@ -4,8 +4,9 @@
 // in a host `Worker`. This host has no JavaScript engine outside the component, so creating a
 // worker is refused as unsupported (see src/hosts/worker_threads.rs); that test is kept as a TODO.
 import assert from "node:assert/strict";
-import { describe, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+
+import { describe, test } from "vitest";
 
 import { Session, component, invoke } from "./lib.mjs";
 
@@ -26,9 +27,10 @@ for (const backend of ["starlingmonkey", "quickjs"]) {
             assert.equal(result, "ERR_JCO_UNSUPPORTED_NODE_API");
         });
 
-        test(
+        // Expected to fail: worker bodies are JavaScript, and this host has no engine outside the
+        // component.
+        test.fails(
             "real host workers exchange structured messages with isolated component instances",
-            { todo: "worker bodies are JavaScript, and this host has no engine outside the component" },
             async () => {
                 const session = new Session(await build(), { grant: "worker-threads" });
                 try {

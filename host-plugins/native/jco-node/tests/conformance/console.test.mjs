@@ -1,6 +1,7 @@
 // Jco: packages/jco/test/node/console.js, "componentizes and runs default and custom consoles".
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { test } from "vitest";
 
 import { component, invoke } from "./lib.mjs";
 

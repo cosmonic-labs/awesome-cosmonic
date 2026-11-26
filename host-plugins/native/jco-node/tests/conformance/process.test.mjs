@@ -6,7 +6,8 @@
 // host's, while argv, version and the working directory are what the embedder configured, so
 // those are compared with what this test passed in.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { test } from "vitest";
 
 import { component, Session } from "./lib.mjs";
 

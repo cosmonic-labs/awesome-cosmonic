@@ -1,7 +1,8 @@
 // Jco: packages/jco/test/node/os.js, "componentizes and runs with the %s OS adapter".
 import assert from "node:assert/strict";
 import nativeOs from "node:os";
-import { test } from "node:test";
+
+import { test } from "vitest";
 
 import { component, invoke } from "./lib.mjs";
 

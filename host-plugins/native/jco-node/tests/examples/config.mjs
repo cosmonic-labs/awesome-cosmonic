@@ -41,6 +41,8 @@ export const EXAMPLE_CONFIG = {
             source: join(EXAMPLES, "node-grpc-server"),
             // `pnpm build` generates the protobuf code first (local protoc-gen-es, see buf.gen.yaml).
             prepare: [["node_modules/.bin/buf", "generate"]],
+            // The e2e test imports the generated message types.
+            keep: ["src/gen"],
             entry: "src/server.js",
             wit: "wit",
             args: ["--with-nodejs-http2-via", "direct"],

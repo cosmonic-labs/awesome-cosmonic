@@ -8,16 +8,15 @@
 // bundled with the TLS and HTTP callback exports, and the jco:node imports are injected into a
 // world of its own. This does the same, with Jco's built modules.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import https from "node:https";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { CACHE, FIXTURES, JCO, JCO_DIR, Session, requireToolchain, run } from "./lib.mjs";
+import { test } from "vitest";
+
+import { FIXTURES, JCO, JCO_DIR, Session, cached, run } from "./lib.mjs";
 
 const dist = join(JCO_DIR, "packages/jco/dist");
 const certificate = join(JCO_DIR, "packages/jco-std/test/wasi/0.2.x/node/24.x.x/https/helpers/tls/localhost");
@@ -25,53 +24,38 @@ const WORLD = `package test:tls;
 world component { import wasi:io/streams@0.2.12; import wasi:io/poll@0.2.12; import wasi:io/error@0.2.12; import wasi:tls/types@0.2.0-draft; export start: func(key: string, cert: string); export status: func() -> string; export denied: func() -> string; export start-https: func(key: string, cert: string) -> u32; export stop-https: func(); export fetch-https: func(port: u32, cert: string) -> string; }
 `;
 
-let building;
-function build() {
-    const output = join(CACHE, "node-tls.wasm");
-    if (existsSync(output)) {
-        return Promise.resolve(output);
-    }
-    building ??= (async () => {
-        requireToolchain();
+const build = () =>
+    cached("node-tls", async (dir) => {
         const load = (path) => import(pathToFileURL(join(dist, path)));
         const { nodeBuiltinPlugin } = await load("node-builtins/index.js");
         const { bundleNodeGuestExportsWrapper } = await load("cmd/componentize.js");
         const { TLS_WIT_REQUIREMENT, HTTP_WIT_REQUIREMENT, injectNodeWitImports } = await load("node-wit.js");
-        const dir = await mkdtemp(join(tmpdir(), ".jco-node-node-tls-"));
-        try {
-            // As Jco's test, with its default (installed jco-std) implementations of the modules.
-            const source = await bundleNodeGuestExportsWrapper(
-                join(FIXTURES, "node-tls/source.js"),
-                [...TLS_WIT_REQUIREMENT.guestExports, ...HTTP_WIT_REQUIREMENT.guestExports],
-                { external: [/^jco:node\//], plugins: [nodeBuiltinPlugin({ imports: [], exports: [] }, {})] },
-            );
-            await writeFile(join(dir, "source.js"), source);
-            await writeFile(join(dir, "world.wit"), WORLD);
-            await injectNodeWitImports(dir, undefined, [TLS_WIT_REQUIREMENT, HTTP_WIT_REQUIREMENT]);
-            const built = join(dir, "component.wasm");
-            const result = await run(process.execPath, [
-                JCO,
-                "componentize",
-                join(dir, "source.js"),
-                "-w",
-                dir,
-                "-o",
-                built,
-                "--backend",
-                "starlingmonkey",
-            ]);
-            if (result.status !== 0) {
-                throw new Error(`componentizing node-tls failed:\n${result.stdout}\n${result.stderr}`);
-            }
-            await mkdir(CACHE, { recursive: true });
-            await rename(built, output);
-        } finally {
-            await rm(dir, { recursive: true, force: true });
+        // As Jco's test, with its default (installed jco-std) implementations of the modules.
+        const source = await bundleNodeGuestExportsWrapper(
+            join(FIXTURES, "node-tls/source.js"),
+            [...TLS_WIT_REQUIREMENT.guestExports, ...HTTP_WIT_REQUIREMENT.guestExports],
+            { external: [/^jco:node\//], plugins: [nodeBuiltinPlugin({ imports: [], exports: [] }, {})] },
+        );
+        await writeFile(join(dir, "source.js"), source);
+        await writeFile(join(dir, "world.wit"), WORLD);
+        await injectNodeWitImports(dir, undefined, [TLS_WIT_REQUIREMENT, HTTP_WIT_REQUIREMENT]);
+        const built = join(dir, "component.wasm");
+        const result = await run(process.execPath, [
+            JCO,
+            "componentize",
+            join(dir, "source.js"),
+            "-w",
+            dir,
+            "-o",
+            built,
+            "--backend",
+            "starlingmonkey",
+        ]);
+        if (result.status !== 0) {
+            throw new Error(`componentizing node-tls failed:\n${result.stdout}\n${result.stderr}`);
         }
-        return output;
-    })();
-    return building;
-}
+        return built;
+    });
 
 const material = () => Promise.all([readFile(`${certificate}.key`, "utf8"), readFile(`${certificate}.crt`, "utf8")]);
 

@@ -4,7 +4,8 @@
 // started the same way.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { test } from "node:test";
+
+import { test } from "vitest";
 
 import { component, invoke } from "./lib.mjs";
 

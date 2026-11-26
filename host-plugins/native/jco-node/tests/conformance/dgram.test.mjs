@@ -3,8 +3,9 @@
 import assert from "node:assert/strict";
 import dgram from "node:dgram";
 import { once } from "node:events";
-import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+
+import { test } from "vitest";
 
 import { component, Session } from "./lib.mjs";
 
@@ -36,7 +37,7 @@ for (const backend of ["starlingmonkey", "quickjs"]) {
 
     // Jco skips this one on QuickJS too: that backend does not yet run the work an exported
     // resource method queues when the host invokes it ("TODO(quickjs)" in Jco's test).
-    test(`node:dgram UDP passthrough (${backend})`, { skip: backend === "quickjs" && "skipped in Jco: QuickJS host-invoked resource methods" }, async () => {
+    test.skipIf(backend === "quickjs")(`node:dgram UDP passthrough (${backend})`, async () => {
         const wasm = await build();
         const first = new Session(wasm, { grant: "dgram" });
         const second = new Session(wasm, { grant: "dgram" });

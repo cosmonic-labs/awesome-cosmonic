@@ -23,14 +23,15 @@ Work in progress: see [Status](#status).
 - `src/bin/jco-node-run.rs`: a minimal embedder that runs one component and calls its exports.
   The test suites drive it.
 - `wit/`: the plugin's world; vendored WIT under `wit/deps/` (provenance in [`wit/deps/README.md`](wit/deps/README.md)).
-- `tests/conformance/`: Jco's own fixtures and expectations, run on this host.
-- `tests/examples/`: Jco's example components and their e2e tests, run on this host.
+- `tests/conformance/`: Jco's own fixtures and expectations, run on this host (Vitest).
+- `tests/examples/`: Jco's example components and their e2e tests, run on this host (Vitest).
+- `tests/suites.rs`: runs both suites as part of `cargo test`.
 
 ## Requirements
 
 - Rust 1.95 or later.
 - For the tests:
-  Node.js 22 or later,
+  Node.js 22.12 or later with npm,
   and a Jco checkout with `packages/jco` built (`pnpm install && pnpm build`), named by `JCO_DIR`.
   The example suite also needs each example's dependencies installed (`pnpm install` in the Jco checkout).
 
@@ -99,13 +100,32 @@ cargo run --bin jco-node-run -- server.wasm --grant http --reply-fd 3 3>replies 
 ## Test
 
 ```console
-cargo test --lib
-JCO_DIR=/path/to/jco node --test --test-concurrency=1 tests/conformance/*.test.mjs
-JCO_DIR=/path/to/jco node --test --test-concurrency=1 tests/examples/examples.test.mjs
+JCO_DIR=/path/to/jco cargo test
 ```
 
+That runs the unit tests, then the conformance suite against the `jco-node-run` it just built.
+The suites are [Vitest](https://vitest.dev) suites;
+`cargo test` installs their dependencies (`npm ci`) on first use.
+To run only the unit tests, part of a suite, or the example suite as well:
+
+```console
+cargo test --lib
+cargo build && JCO_DIR=/path/to/jco npx vitest run tests/conformance/http.test.mjs
+JCO_DIR=/path/to/jco cargo test -- --include-ignored
+```
+
+The example suite is ignored by default.
+At the Jco commit the WIT here is vendored from,
+the examples keep an older snapshot of `jco:node@0.1.0` in their `wit/deps` than Jco itself implements,
+so their components do not link against this host.
+
+Tests run concurrently, within a file and across files:
+each starts its own host process on its own ports and temporary directories.
+How many run at once is bounded in `vitest.config.mjs`,
+because every host process compiles its component when it starts.
 Fixtures are componentized from the Jco checkout on first use
 and cached in `target/conformance/` (about half a minute each).
+CI runs the same `cargo test` against the Jco commit pinned in `.github/workflows/jco-node.yml`.
 Each suite names the Jco test it ports;
 expectations are Jco's.
 `guest.test.mjs` covers fixtures whose builtins live entirely in the component,

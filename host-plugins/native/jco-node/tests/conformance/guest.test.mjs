@@ -4,7 +4,8 @@
 // refuse it, and the fixtures never call it. Each expectation is the one Jco's test asserts.
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { test } from "node:test";
+
+import { test } from "vitest";
 
 import { EXAMPLES, component, invoke } from "./lib.mjs";
 

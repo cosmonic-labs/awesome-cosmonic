@@ -7,8 +7,9 @@ import http2 from "node:http2";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { connect as connectTls } from "node:tls";
-import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+
+import { afterAll, beforeAll, test } from "vitest";
 
 import { JCO_DIR, Session, component } from "./lib.mjs";
 
@@ -48,7 +49,7 @@ async function request(port, path, secure) {
 }
 
 let peer;
-before(async () => {
+beforeAll(async () => {
     peer = http2.createServer();
     peer.on("stream", (stream) => {
         stream.respond({ ":status": 201, "content-type": "text/plain" });
@@ -56,7 +57,7 @@ before(async () => {
     });
     await new Promise((resolve) => peer.listen(0, "127.0.0.1", resolve));
 });
-after(() => new Promise((resolve) => peer.close(resolve)));
+afterAll(() => new Promise((resolve) => peer.close(resolve)));
 
 for (const secure of [false, true]) {
     test(`node:http2 client and server callbacks over ${secure ? "TLS" : "h2c"}, two isolated instances`, async () => {

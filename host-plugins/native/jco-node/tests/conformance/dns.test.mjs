@@ -1,7 +1,8 @@
 // Jco: packages/jco/test/node/dns.js, "componentizes and resolves example.com through the opt-in
 // Node host" (fixture node-dns and its run.js). Like Jco's test, this performs a real lookup.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { test } from "vitest";
 
 import { component, invoke } from "./lib.mjs";
 

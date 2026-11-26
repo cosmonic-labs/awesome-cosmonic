@@ -2,15 +2,17 @@
 // node-http-sockets-server). node:http built over wasi:sockets imports no jco:node interface; it
 // runs here on the host's WASI sockets. `start` never returns: the guest owns its accept loop.
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+
+import { test } from "vitest";
 
 import { Session, component } from "./lib.mjs";
 
 // The component imports Jco's wasi:sockets@0.2.10, whose `network` declares a `noop` method the
 // host's WASI (wasmtime) lacks. The plugin supplies it for components that import jco:node, but
 // this one imports none, so the plugin is never bound to it: that is the host's WASI to provide.
-test("node:http over wasi:sockets serves a request", { todo: "the host's WASI lacks Jco's network.noop" }, async () => {
+// Expected to fail until the host's WASI provides Jco's network.noop.
+test.fails("node:http over wasi:sockets serves a request", async () => {
     const wasm = await component("node-http-sockets-server", {
         args: ["--backend", "starlingmonkey", "--with-nodejs-http-via", "wasi-sockets"],
     });

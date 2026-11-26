@@ -18,18 +18,17 @@
 // host.wasmcloud.internal, reachable on the ports the host grants (`--allow-host-loopback`). So the
 // guest addresses the test's servers by that name, where Jco's addresses 127.0.0.1.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { cp, readFile, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import { once } from "node:events";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, test } from "node:test";
 import { createServer as createTlsServer } from "node:tls";
 import { pathToFileURL } from "node:url";
 
-import { CACHE, FIXTURES, JCO, JCO_DIR, invoke, requireToolchain, run } from "./lib.mjs";
+import { describe, test } from "vitest";
+
+import { FIXTURES, JCO, JCO_DIR, cached, invoke, run } from "./lib.mjs";
 
 const fixture = join(FIXTURES, "node-https-wasi-tls");
 const dist = join(JCO_DIR, "packages/jco/dist");
@@ -37,59 +36,44 @@ const dist = join(JCO_DIR, "packages/jco/dist");
 const std = join(JCO_DIR, "packages/jco/node_modules/@bytecodealliance/jco-std/dist/wasi/0.2.x/node/24.x.x");
 const CA = join(fixture, "certs/ca.crt");
 
-let building;
 /** As the fixture's build.ts, for StarlingMonkey, up to the component (no transpile). */
-function build() {
-    const output = join(CACHE, "node-https-wasi-tls.wasm");
-    if (existsSync(output)) {
-        return Promise.resolve(output);
-    }
-    building ??= (async () => {
-        requireToolchain();
+const build = () =>
+    cached("node-https-wasi-tls", async (root) => {
         const load = (path) => import(pathToFileURL(join(dist, path)));
         const { bundleComponentSource } = await load("bundle.js");
         const { componentize } = await load("cmd/componentize.js");
         const { nodeBuiltinPlugin, nodeGlobals } = await load("node-builtins/index.js");
         const { injectNodeWitImports } = await load("node-wit.js");
-        const root = await mkdtemp(join(tmpdir(), ".jco-node-https-wasi-tls-"));
-        try {
-            await cp(join(fixture, "wit"), join(root, "wit"), { recursive: true });
-            const requirements = [];
-            const source = await bundleComponentSource(join(fixture, "component.js"), {
-                inject: nodeGlobals({ webGlobals: false }),
-                plugins: [
-                    nodeBuiltinPlugin(
-                        { imports: [], exports: [] },
-                        {
-                            nodejsHttpVia: "wasi-sockets",
-                            wasiSocketsVersion: "0.2.10",
-                            httpsCoreModule: join(std, "https/core.js"),
-                            httpCoreModule: join(std, "http/core.js"),
-                            httpWasiSocketsImplementationModule: join(std, "http/impl/wasi-sockets/index.js"),
-                            onWitRequirement: (requirement) => requirements.push(requirement),
-                        },
-                    ),
-                ],
-            });
-            await injectNodeWitImports(join(root, "wit"), "component", requirements);
-            await writeFile(join(root, "bundle.js"), source);
-            await componentize(join(root, "bundle.js"), {
-                wit: join(root, "wit"),
-                worldName: "component",
-                backend: "starlingmonkey",
-                backendQjsDisableAsync: false,
-                disable: ["http"],
-                out: join(root, "component.wasm"),
-            });
-            await mkdir(CACHE, { recursive: true });
-            await rename(join(root, "component.wasm"), output);
-        } finally {
-            await rm(root, { recursive: true, force: true });
-        }
-        return output;
-    })();
-    return building;
-}
+        await cp(join(fixture, "wit"), join(root, "wit"), { recursive: true });
+        const requirements = [];
+        const source = await bundleComponentSource(join(fixture, "component.js"), {
+            inject: nodeGlobals({ webGlobals: false }),
+            plugins: [
+                nodeBuiltinPlugin(
+                    { imports: [], exports: [] },
+                    {
+                        nodejsHttpVia: "wasi-sockets",
+                        wasiSocketsVersion: "0.2.10",
+                        httpsCoreModule: join(std, "https/core.js"),
+                        httpCoreModule: join(std, "http/core.js"),
+                        httpWasiSocketsImplementationModule: join(std, "http/impl/wasi-sockets/index.js"),
+                        onWitRequirement: (requirement) => requirements.push(requirement),
+                    },
+                ),
+            ],
+        });
+        await injectNodeWitImports(join(root, "wit"), "component", requirements);
+        await writeFile(join(root, "bundle.js"), source);
+        await componentize(join(root, "bundle.js"), {
+            wit: join(root, "wit"),
+            worldName: "component",
+            backend: "starlingmonkey",
+            backendQjsDisableAsync: false,
+            disable: ["http"],
+            out: join(root, "component.wasm"),
+        });
+        return join(root, "component.wasm");
+    });
 
 /**
  * The URL of a server listening on this machine's loopback, as the guest reaches it: its own
@@ -126,7 +110,8 @@ describe("node:https over wasi:sockets + wasi:tls (starlingmonkey)", () => {
         assert.doesNotMatch(stdout, /import wasi:http\/outgoing-handler@/);
     });
 
-    test("public network: verified GET https://example.com/", { skip: process.env.JCO_NODE_PUBLIC_NETWORK !== "1" && "needs public DNS and outbound TCP/443 (set JCO_NODE_PUBLIC_NETWORK=1)" }, async () => {
+    // Needs public DNS and outbound TCP/443.
+    test.skipIf(process.env.JCO_NODE_PUBLIC_NETWORK !== "1")("public network: verified GET https://example.com/", async () => {
         const report = await request("https://example.com/", "public");
         assert.equal(report.error, "");
         assert.ok(report.status >= 200 && report.status < 600);

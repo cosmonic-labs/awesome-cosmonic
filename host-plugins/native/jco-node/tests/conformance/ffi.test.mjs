@@ -2,7 +2,8 @@
 // host" (fixture node-ffi). Jco skips it unless its own Node runs with --experimental-ffi; here the
 // native calls are the host's own, so it always runs.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { test } from "vitest";
 
 import { component, invoke } from "./lib.mjs";
 

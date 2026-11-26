@@ -8,10 +8,11 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { cp, mkdir, mkdtemp, rename, rm, symlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, mkdtemp, rename, rm, stat, symlink } from "node:fs/promises";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -30,7 +31,7 @@ export const RUNNER = resolve(process.env.JCO_NODE_RUN ?? join(project, "target/
 /** Built components are kept between runs; componentizing one takes about half a minute. */
 export const CACHE = resolve(process.env.JCO_NODE_COMPONENT_CACHE ?? join(project, "target/conformance"));
 
-export function requireToolchain() {
+function requireToolchain() {
     for (const [path, hint] of [
         [JCO, "set JCO_DIR to a jco checkout with packages/jco built"],
         [RUNNER, "run `cargo build` first, or set JCO_NODE_RUN"],
@@ -53,7 +54,87 @@ export function run(command, args, options = {}) {
     });
 }
 
+/** A build killed part way leaves its lock behind; no build takes this long. */
+const STALE_LOCK_MS = 15 * 60_000;
+
+/**
+ * How many components are built at once on this machine. Componentizing uses several cores and
+ * a good deal of memory, and concurrent tests would otherwise start every build together.
+ */
+const BUILD_JOBS = Number(process.env.JCO_NODE_BUILD_JOBS) || Math.max(1, Math.floor(availableParallelism() / 3));
+
+/**
+ * Hold one of `paths` as a lock across processes, waiting until one is free; resolves to the
+ * function that releases it.
+ */
+async function lock(...paths) {
+    for (;;) {
+        for (const path of paths) {
+            try {
+                await mkdir(path);
+                return () => rm(path, { recursive: true, force: true });
+            } catch (error) {
+                if (error.code !== "EEXIST") {
+                    throw error;
+                }
+            }
+            const { mtimeMs } = await stat(path).catch(() => ({ mtimeMs: Date.now() }));
+            if (Date.now() - mtimeMs > STALE_LOCK_MS) {
+                await rm(path, { recursive: true, force: true });
+            }
+        }
+        await delay(250);
+    }
+}
+
 const building = new Map();
+
+/**
+ * The cached component `<name>.wasm`, built on first use. Tests run concurrently, in one process
+ * and across Vitest's workers, so a component is built once per process (the `building` map) and
+ * once per machine (the lock).
+ *
+ * @param {string} name - the component's name in the cache
+ * @param {(scratch: string) => Promise<string>} build - builds the component in the temporary
+ *   directory `scratch` and returns its path there
+ * @param {string} [scratchRoot] - where to make `scratch` (default: the OS temp directory)
+ */
+export function cached(name, build, scratchRoot = tmpdir()) {
+    const output = join(CACHE, `${name}.wasm`);
+    if (!building.has(output)) {
+        building.set(
+            output,
+            (async () => {
+                if (existsSync(output)) {
+                    return output;
+                }
+                requireToolchain();
+                await mkdir(CACHE, { recursive: true });
+                const release = await lock(`${output}.lock`);
+                try {
+                    // Another process may have built it while this one waited for the lock.
+                    if (!existsSync(output)) {
+                        const slots = Array.from({ length: BUILD_JOBS }, (_, slot) => join(CACHE, `.build-${slot}.lock`));
+                        const scratch = await mkdtemp(join(scratchRoot, `.jco-node-${name}-`));
+                        let done = () => {};
+                        try {
+                            done = await lock(...slots);
+                            const built = await build(scratch);
+                            await rename(built, output).catch(() => cp(built, output));
+                        } finally {
+                            await rm(scratch, { recursive: true, force: true });
+                            await done();
+                        }
+                    }
+                } finally {
+                    await release();
+                }
+                return output;
+            })(),
+        );
+    }
+    return building.get(output);
+}
 
 /**
  * Componentize a Jco fixture, as `componentizeFixture` in Jco's test helpers does, and return
@@ -74,74 +155,54 @@ const building = new Map();
  * @param {string} [options.scratchRoot] - where to make the temporary copy, for fixtures whose
  *   imports resolve from an enclosing package's `node_modules` (default: the OS temp directory)
  */
-export function component(fixture, options = {}) {
+export async function component(fixture, options = {}) {
     const { args = [], entry = "component.js", wit = "wit", world, variant, source, keep = [] } = options;
     const name = variant ? `${fixture}.${variant}` : fixture;
-    const output = join(CACHE, `${name}.wasm`);
-    const files = componentFiles(name);
-    if (existsSync(output) && (keep.length === 0 || existsSync(files))) {
-        return Promise.resolve(output);
+    // A component cached without the files it is now asked to keep is built again.
+    if (keep.length > 0 && !existsSync(componentFiles(name))) {
+        await rm(join(CACHE, `${name}.wasm`), { force: true });
     }
-    if (!building.has(output)) {
-        building.set(
-            output,
-            (async () => {
-                requireToolchain();
-                await mkdir(CACHE, { recursive: true });
-                // Componentizing rewrites the fixture's WIT to add the jco:node imports, so it
-                // works on a copy.
-                const scratch = await mkdtemp(join(options.scratchRoot ?? tmpdir(), `.jco-node-${name}-`));
-                try {
-                    const app = join(scratch, "app");
-                    const from = source ?? join(FIXTURES, fixture);
-                    // An example's dependencies are linked rather than copied: the bundler only
-                    // reads them.
-                    const modules = join(from, "node_modules");
-                    await cp(from, app, { recursive: true, filter: (path) => path !== modules });
-                    if (existsSync(modules)) {
-                        await symlink(modules, join(app, "node_modules"), "dir");
-                    }
-                    // Steps the example's own build runs before componentizing, such as an app
-                    // build, run in the copy.
-                    // With the package's binaries on PATH, as `pnpm run` puts them.
-                    const env = { ...process.env, PATH: `${join(app, "node_modules/.bin")}:${process.env.PATH}` };
-                    for (const [command, ...rest] of options.prepare ?? []) {
-                        const step = await run(command === "node" ? process.execPath : join(app, command), rest, { cwd: app, env });
-                        if (step.status !== 0) {
-                            throw new Error(`preparing ${name} failed (${command} ${rest.join(" ")}):\n${step.stdout}\n${step.stderr}`);
-                        }
-                    }
-                    const built = join(scratch, "component.wasm");
-                    const result = await run(process.execPath, [
-                        JCO,
-                        "componentize",
-                        join(app, entry),
-                        "--bundle",
-                        "-w",
-                        join(app, wit),
-                        ...(world ? ["-n", world] : []),
-                        "-o",
-                        built,
-                        ...args,
-                    ], { cwd: app });
-                    if (result.status !== 0) {
-                        throw new Error(`componentizing ${name} failed:\n${result.stdout}\n${result.stderr}`);
-                    }
-                    await rename(built, output).catch(async () => {
-                        await cp(built, output);
-                    });
-                    await rm(files, { recursive: true, force: true });
-                    for (const path of keep) {
-                        await cp(join(app, path), join(files, path), { recursive: true });
-                    }
-                } finally {
-                    await rm(scratch, { recursive: true, force: true });
+    return cached(
+        name,
+        async (scratch) => {
+            // Componentizing rewrites the fixture's WIT to add the jco:node imports, so it works
+            // on a copy.
+            const app = join(scratch, "app");
+            const from = source ?? join(FIXTURES, fixture);
+            // An example's dependencies are linked rather than copied: the bundler only reads them.
+            const modules = join(from, "node_modules");
+            await cp(from, app, { recursive: true, filter: (path) => path !== modules });
+            if (existsSync(modules)) {
+                await symlink(modules, join(app, "node_modules"), "dir");
+            }
+            // Steps the example's own build runs before componentizing, such as an app build, run
+            // in the copy with the package's binaries on PATH, as `pnpm run` puts them.
+            const env = { ...process.env, PATH: `${join(app, "node_modules/.bin")}:${process.env.PATH}` };
+            for (const [command, ...rest] of options.prepare ?? []) {
+                const step = await run(command === "node" ? process.execPath : join(app, command), rest, { cwd: app, env });
+                if (step.status !== 0) {
+                    throw new Error(`preparing ${name} failed (${command} ${rest.join(" ")}):\n${step.stdout}\n${step.stderr}`);
                 }
-                return output;
-            })(),
-        );
-    }
-    return building.get(output);
+            }
+            const built = join(scratch, "component.wasm");
+            const result = await run(
+                process.execPath,
+                [JCO, "componentize", join(app, entry), "--bundle", "-w", join(app, wit), ...(world ? ["-n", world] : []), "-o", built, ...args],
+                { cwd: app },
+            );
+            if (result.status !== 0) {
+                throw new Error(`componentizing ${name} failed:\n${result.stdout}\n${result.stderr}`);
+            }
+            // Kept before the component lands in the cache, so a cached component has its files.
+            const files = componentFiles(name);
+            await rm(files, { recursive: true, force: true });
+            for (const path of keep) {
+                await cp(join(app, path), join(files, path), { recursive: true });
+            }
+            return built;
+        },
+        options.scratchRoot,
+    );
 }
 
 /** Where a built component's `keep` paths are, by build name (`fixture` or `fixture.variant`). */

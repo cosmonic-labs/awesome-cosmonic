@@ -2,7 +2,8 @@
 // node-v8). The host has no V8 of its own, so `cpu` is a root-only profile rather than samples
 // (see src/hosts/v8.rs); everything the fixture checks still holds.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { test } from "vitest";
 
 import { component, invoke } from "./lib.mjs";
 
