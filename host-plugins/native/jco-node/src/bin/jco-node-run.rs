@@ -20,28 +20,23 @@
 //! {"call": "stop", "args": []}       ->  {"ok": null}
 //! ```
 
-use std::{
-    collections::HashMap,
-    io::Write as _,
-    os::fd::FromRawFd as _,
-    path::PathBuf,
-    process::ExitCode,
-    sync::Arc,
-};
+use std::{collections::HashMap, io::Write as _, os::fd::FromRawFd as _, path::PathBuf, process::ExitCode, sync::Arc};
 
 use anyhow::{Context as _, anyhow, bail};
 use jco_node_host::{
     Capability, JcoNode, PLUGIN_ID, ProcessIdentity,
     callbacks::Pump,
-    wasi_tls::NodeTlsProvider,
     hosts::cluster::{Cluster, WorkerLauncher},
     json::{from_json, to_json},
+    wasi_tls::NodeTlsProvider,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use wash_runtime::{
     engine::{Engine, ctx::SharedCtx},
-    host::{HostRef, allowed_hosts::AllowedHost, allowed_ip_name::AllowedIpName, allowed_loopback::AllowedLoopbackPort},
+    host::{
+        HostRef, allowed_hosts::AllowedHost, allowed_ip_name::AllowedIpName, allowed_loopback::AllowedLoopbackPort,
+    },
     plugin::HostPlugin,
     sockets::policy::SocketPolicy,
     types::{Component, HostPathVolume, LocalResources, Volume, VolumeMount, VolumeType, Workload},
@@ -276,7 +271,8 @@ impl Session {
         // Reaching this machine's loopback takes both halves: the host opening the door, and the
         // workload naming the ports.
         if !options.host_loopback.is_empty() {
-            engine = engine.with_socket_policy(Arc::new(SocketPolicy { host_loopback_enabled: true, ..SocketPolicy::default() }));
+            engine = engine
+                .with_socket_policy(Arc::new(SocketPolicy { host_loopback_enabled: true, ..SocketPolicy::default() }));
             local_resources.allowed_host_loopback_ports =
                 options.host_loopback.iter().copied().map(AllowedLoopbackPort::tcp).collect();
         }
@@ -398,11 +394,9 @@ impl Session {
     async fn deliver(&mut self, job: jco_node_host::callbacks::Job) -> Result<(), Stop> {
         // Jobs come only from the pump, so there is one whenever this is reached.
         let Some(pump) = self.pump.as_mut() else { return Ok(()) };
-        pump.deliver(&mut self.store, job).await.map_err(|error| {
-            match error.downcast_ref::<wasmtime_wasi::I32Exit>() {
-                Some(exit) => Stop::Exit(exit.0),
-                None => Stop::Trap(error),
-            }
+        pump.deliver(&mut self.store, job).await.map_err(|error| match error.downcast_ref::<wasmtime_wasi::I32Exit>() {
+            Some(exit) => Stop::Exit(exit.0),
+            None => Stop::Trap(error),
         })
     }
 }

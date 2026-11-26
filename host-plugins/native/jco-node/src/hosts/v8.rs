@@ -139,7 +139,9 @@ fn parse_node(node: &Json) -> Option<Node> {
             .map(|entry| Some((entry.get(0)?.as_str()?.to_owned(), entry.get(1)?.as_u64()? as usize)))
             .collect()
     };
-    let bytes = || -> Option<Vec<u8>> { node.get("bytes")?.as_array()?.iter().map(|byte| byte.as_u64().map(|byte| byte as u8)).collect() };
+    let bytes = || -> Option<Vec<u8>> {
+        node.get("bytes")?.as_array()?.iter().map(|byte| byte.as_u64().map(|byte| byte as u8)).collect()
+    };
     let text = |key: &str| node.get(key).and_then(Json::as_str).map(str::to_owned);
     Some(match node.get("type")?.as_str()? {
         "undefined" => Node::Undefined,
@@ -161,7 +163,13 @@ fn parse_node(node: &Json) -> Option<Node> {
                 .map(|entry| Some((entry.get(0)?.as_u64()? as usize, entry.get(1)?.as_u64()? as usize)))
                 .collect::<Option<_>>()?,
         ),
-        "set" => Node::Set(node.get("entries")?.as_array()?.iter().map(|entry| entry.as_u64().map(|entry| entry as usize)).collect::<Option<_>>()?),
+        "set" => Node::Set(
+            node.get("entries")?
+                .as_array()?
+                .iter()
+                .map(|entry| entry.as_u64().map(|entry| entry as usize))
+                .collect::<Option<_>>()?,
+        ),
         "buffer" => Node::Buffer(bytes()?),
         "node-buffer" => Node::NodeBuffer(bytes()?),
         "regexp" => Node::RegExp { source: text("source")?, flags: text("flags")? },
@@ -176,7 +184,8 @@ fn parse_node(node: &Json) -> Option<Node> {
 }
 
 fn node_json(node: &Node) -> Json {
-    let entries = |entries: &[(String, usize)]| Json::Array(entries.iter().map(|(key, value)| json!([key, value])).collect());
+    let entries =
+        |entries: &[(String, usize)]| Json::Array(entries.iter().map(|(key, value)| json!([key, value])).collect());
     match node {
         Node::Undefined => json!({ "type": "undefined" }),
         Node::Null => json!({ "type": "value", "value": null }),
@@ -185,9 +194,13 @@ fn node_json(node: &Node) -> Json {
         Node::Number(value) => json!({ "type": "number", "value": number_text(*value) }),
         Node::BigInt(value) => json!({ "type": "bigint", "value": value }),
         Node::Date(value) => json!({ "type": "date", "value": number_text(*value) }),
-        Node::Array { length, entries: items } => json!({ "type": "array", "length": length, "entries": entries(items) }),
+        Node::Array { length, entries: items } => {
+            json!({ "type": "array", "length": length, "entries": entries(items) })
+        }
         Node::Object { entries: items } => json!({ "type": "object", "entries": entries(items) }),
-        Node::Map(items) => json!({ "type": "map", "entries": items.iter().map(|(key, value)| json!([key, value])).collect::<Vec<_>>() }),
+        Node::Map(items) => {
+            json!({ "type": "map", "entries": items.iter().map(|(key, value)| json!([key, value])).collect::<Vec<_>>() })
+        }
         Node::Set(items) => json!({ "type": "set", "entries": items }),
         Node::Buffer(bytes) => json!({ "type": "buffer", "bytes": bytes }),
         Node::NodeBuffer(bytes) => json!({ "type": "node-buffer", "bytes": bytes }),
@@ -298,7 +311,14 @@ pub struct Writer {
 
 impl Writer {
     fn new(defaults: bool) -> Self {
-        Self { defaults, views_as_host_objects: defaults, buffer: Vec::new(), nodes: Vec::new(), ids: HashMap::new(), next_id: 0 }
+        Self {
+            defaults,
+            views_as_host_objects: defaults,
+            buffer: Vec::new(),
+            nodes: Vec::new(),
+            ids: HashMap::new(),
+            next_id: 0,
+        }
     }
 
     fn tag(&mut self, tag: u8) {
@@ -307,7 +327,10 @@ impl Writer {
 
     fn number(&mut self, value: f64) {
         // Small integers are Smis in V8 and go out as zigzag `I`; everything else as a double.
-        if value.fract() == 0.0 && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&value) && !(value == 0.0 && value.is_sign_negative()) {
+        if value.fract() == 0.0
+            && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&value)
+            && !(value == 0.0 && value.is_sign_negative())
+        {
             self.tag(b'I');
             let value = value as i32;
             varint(&mut self.buffer, u64::from(((value << 1) ^ (value >> 31)) as u32));
@@ -448,7 +471,8 @@ impl Writer {
                     }
                     self.host_object(index as u32, data);
                 } else {
-                    let tag = VIEW_TAGS.iter().find(|(kind, _)| *kind == name).map(|(_, tag)| *tag).ok_or_else(bad_graph)?;
+                    let tag =
+                        VIEW_TAGS.iter().find(|(kind, _)| *kind == name).map(|(_, tag)| *tag).ok_or_else(bad_graph)?;
                     self.native_view(tag, offset, length);
                 }
             }
@@ -467,10 +491,15 @@ impl Writer {
                     self.tag(b'A');
                     varint(&mut self.buffer, u64::from(length));
                     for position in 0..length {
-                        let value = entries.iter().find(|(key, _)| index_key(key) == Some(position)).map(|(_, value)| *value);
+                        let value =
+                            entries.iter().find(|(key, _)| index_key(key) == Some(position)).map(|(_, value)| *value);
                         self.write(value.ok_or_else(bad_graph)?)?;
                     }
-                    let named: Vec<_> = entries.iter().filter(|(key, _)| index_key(key).is_none_or(|index| index >= length)).cloned().collect();
+                    let named: Vec<_> = entries
+                        .iter()
+                        .filter(|(key, _)| index_key(key).is_none_or(|index| index >= length))
+                        .cloned()
+                        .collect();
                     for (key, value) in &named {
                         self.key(key);
                         self.write(*value)?;
@@ -610,7 +639,8 @@ impl Reader {
             b'S' => String::from_utf8_lossy(&bytes).into_owned(),
             b'"' => bytes.iter().map(|byte| char::from(*byte)).collect(),
             b'c' => {
-                let units: Vec<u16> = bytes.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+                let units: Vec<u16> =
+                    bytes.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
                 String::from_utf16_lossy(&units)
             }
             _ => return None,
@@ -817,7 +847,8 @@ fn process_memory() -> (u64, u64) {
     if let Some(pid) = pid {
         system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
     }
-    pid.and_then(|pid| system.process(pid)).map_or((1, 1), |process| (process.memory().max(1), process.virtual_memory().max(1)))
+    pid.and_then(|pid| system.process(pid))
+        .map_or((1, 1), |process| (process.memory().max(1), process.virtual_memory().max(1)))
 }
 
 fn statistics(kind: StatisticsKind) -> Json {
@@ -879,7 +910,9 @@ impl Host for NodeView<'_> {
     async fn cached_data_version_tag(&mut self) -> V8Result<u32> {
         granted!(self);
         // Stable for this build, as V8's tag is for a V8 version and flag set.
-        let tag = env!("CARGO_PKG_VERSION").bytes().fold(0x811C_9DC5u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193));
+        let tag = env!("CARGO_PKG_VERSION")
+            .bytes()
+            .fold(0x811C_9DC5u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193));
         Ok(Ok(tag.max(1)))
     }
 
@@ -1034,7 +1067,10 @@ impl HostReader for NodeView<'_> {
 
     async fn read_uint64(&mut self, self_: Resource<Reader>) -> V8Result<(u32, u32)> {
         let reader = self.table.get_mut(&self_)?;
-        Ok(reader.varint().map(|value| ((value >> 32) as u32, value as u32)).ok_or_else(|| error("ReadUint64() failed")))
+        Ok(reader
+            .varint()
+            .map(|value| ((value >> 32) as u32, value as u32))
+            .ok_or_else(|| error("ReadUint64() failed")))
     }
 
     async fn read_double(&mut self, self_: Resource<Reader>) -> V8Result<f64> {
@@ -1126,7 +1162,10 @@ mod tests {
             "ff0f410349022201e90063043dd89adc240003"
         );
         assert_eq!(serialize(json!([{ "type": "bigint", "value": "123" }])), "ff0f5a107b00000000000000");
-        assert_eq!(serialize(json!([{ "type": "bigint", "value": "-18446744073709551616" }])), "ff0f5a2100000000000000000100000000000000");
+        assert_eq!(
+            serialize(json!([{ "type": "bigint", "value": "-18446744073709551616" }])),
+            "ff0f5a2100000000000000000100000000000000"
+        );
     }
 
     #[test]
@@ -1134,7 +1173,8 @@ mod tests {
         // [m, m, new Map([[m, m]]), new Set([m]), /a/gi, new Date(5)] from Node.
         let bytes = "ff0f41066f22017849027b015e013b5e015e013a02275e012c015222016103440000000000001440240006";
         let data = (0..bytes.len()).step_by(2).map(|at| u8::from_str_radix(&bytes[at..at + 2], 16).unwrap()).collect();
-        let mut reader = Reader { defaults: true, data, at: 2, version: 15, nodes: Vec::new(), ids: HashMap::new(), next_id: 0 };
+        let mut reader =
+            Reader { defaults: true, data, at: 2, version: 15, nodes: Vec::new(), ids: HashMap::new(), next_id: 0 };
         let graph: Json = serde_json::from_str(&reader.read_value().unwrap()).unwrap();
         let nodes = graph["nodes"].as_array().unwrap();
         let root = &nodes[graph["root"].as_u64().unwrap() as usize];

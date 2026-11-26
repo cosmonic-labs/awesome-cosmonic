@@ -42,9 +42,10 @@ pub fn header<'a>(headers: &'a [Header], name: &str) -> Option<&'a [u8]> {
 }
 
 fn has_token(headers: &[Header], name: &str, token: &str) -> bool {
-    headers.iter().filter(|(key, _)| key.eq_ignore_ascii_case(name)).any(|(_, value)| {
-        String::from_utf8_lossy(value).split(',').any(|part| part.trim().eq_ignore_ascii_case(token))
-    })
+    headers
+        .iter()
+        .filter(|(key, _)| key.eq_ignore_ascii_case(name))
+        .any(|(_, value)| String::from_utf8_lossy(value).split(',').any(|part| part.trim().eq_ignore_ascii_case(token)))
 }
 
 /// How a message's body is delimited.

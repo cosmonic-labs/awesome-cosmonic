@@ -17,8 +17,8 @@ use std::{
 };
 
 use rustls::{
-    CertificateError, ClientConfig, DigitallySignedStruct, DistinguishedName, Error as Tls, HandshakeKind, ProtocolVersion,
-    RootCertStore, ServerConfig, SignatureScheme, SupportedProtocolVersion,
+    CertificateError, ClientConfig, DigitallySignedStruct, DistinguishedName, Error as Tls, HandshakeKind,
+    ProtocolVersion, RootCertStore, ServerConfig, SignatureScheme, SupportedProtocolVersion,
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     crypto::CryptoProvider,
     pki_types::{CertificateDer, ServerName, UnixTime},
@@ -70,7 +70,8 @@ impl Events {
     }
 
     fn send_data(&self, name: &str, value: Value, data: Vec<u8>) {
-        let _ = self.jobs.send(Job::Tls(TlsEvent { target: self.target, name: name.into(), value: value.encode(), data }));
+        let _ =
+            self.jobs.send(Job::Tls(TlsEvent { target: self.target, name: name.into(), value: value.encode(), data }));
     }
 }
 
@@ -181,7 +182,8 @@ impl SocketInfo {
             // TLS 1.2: ECDHE_RSA + AES_128_GCM_SHA256 is OpenSSL's ECDHE-RSA-AES128-GCM-SHA256.
             Some((exchange, cipher)) => {
                 let cipher = cipher.replace("AES_128", "AES128").replace("AES_256", "AES256");
-                let cipher = cipher.strip_suffix("_SHA256").filter(|cipher| cipher.contains("CHACHA20")).unwrap_or(&cipher);
+                let cipher =
+                    cipher.strip_suffix("_SHA256").filter(|cipher| cipher.contains("CHACHA20")).unwrap_or(&cipher);
                 format!("{}-{}", exchange, cipher).replace('_', "-")
             }
             None => standard.clone(),
@@ -229,15 +231,25 @@ impl SocketInfo {
 
 /// What the guest asks of a connected socket.
 pub(crate) enum Command {
-    Write { token: u32, data: Vec<u8> },
-    End { token: u32 },
+    Write {
+        token: u32,
+        data: Vec<u8>,
+    },
+    End {
+        token: u32,
+    },
     Resume,
     Pause,
     Timeout(u32),
     NoDelay(bool),
     KeepAlive(bool, u32),
     MaxFragment(usize),
-    ExportKeyingMaterial { length: usize, label: Vec<u8>, context: Option<Vec<u8>>, reply: oneshot::Sender<Result<Vec<u8>, String>> },
+    ExportKeyingMaterial {
+        length: usize,
+        label: Vec<u8>,
+        context: Option<Vec<u8>>,
+        reply: oneshot::Sender<Result<Vec<u8>, String>>,
+    },
 }
 
 pub(crate) struct SocketHandle {
@@ -262,7 +274,11 @@ impl Registry {
         0x8000_0000 - self.accepted
     }
 
-    fn register(&mut self, id: u32, info: Arc<Mutex<SocketInfo>>) -> (mpsc::UnboundedReceiver<Command>, oneshot::Receiver<()>) {
+    fn register(
+        &mut self,
+        id: u32,
+        info: Arc<Mutex<SocketInfo>>,
+    ) -> (mpsc::UnboundedReceiver<Command>, oneshot::Receiver<()>) {
         let (commands, receiver) = mpsc::unbounded_channel();
         let (cancel, cancelled) = oneshot::channel();
         self.sockets.insert(id, SocketHandle { info, commands, _cancel: cancel });
@@ -286,11 +302,9 @@ impl ServerTrust {
     fn check(&self, chain: &[CertificateDer<'_>], name: &ServerName<'_>) -> Result<(), Tls> {
         let Some((end_entity, intermediates)) = chain.split_first() else { return Err(Tls::NoCertificatesPresented) };
         match self.trust.verify_server_cert(end_entity, intermediates, name, &[], UnixTime::now()) {
-            Err(Tls::InvalidCertificate(CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. }))
-                if !self.check_name =>
-            {
-                Ok(())
-            }
+            Err(Tls::InvalidCertificate(
+                CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. },
+            )) if !self.check_name => Ok(()),
             result => result.map(|_| ()),
         }
     }
@@ -313,11 +327,21 @@ impl ServerCertVerifier for ServerTrust {
         }
     }
 
-    fn verify_tls12_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, Tls> {
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Tls> {
         self.trust.verify_tls12_signature(message, cert, dss)
     }
 
-    fn verify_tls13_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, Tls> {
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Tls> {
         self.trust.verify_tls13_signature(message, cert, dss)
     }
 
@@ -378,7 +402,12 @@ impl ClientCertVerifier for ClientTrust {
         &self.hints
     }
 
-    fn verify_client_cert(&self, end_entity: &CertificateDer<'_>, intermediates: &[CertificateDer<'_>], _now: UnixTime) -> Result<ClientCertVerified, Tls> {
+    fn verify_client_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        _now: UnixTime,
+    ) -> Result<ClientCertVerified, Tls> {
         let mut chain = vec![end_entity.clone()];
         chain.extend(intermediates.iter().cloned());
         match self.check(&chain) {
@@ -387,11 +416,21 @@ impl ClientCertVerifier for ClientTrust {
         }
     }
 
-    fn verify_tls12_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, Tls> {
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Tls> {
         rustls::crypto::verify_tls12_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
     }
 
-    fn verify_tls13_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, Tls> {
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Tls> {
         rustls::crypto::verify_tls13_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
     }
 
@@ -409,7 +448,10 @@ pub(crate) fn versions(options: &Value) -> Result<Vec<&'static SupportedProtocol
             Some("TLSv1.1") => Ok(11),
             Some("TLSv1.2") => Ok(12),
             Some("TLSv1.3") => Ok(13),
-            Some(other) => Err(error(Some("ERR_TLS_INVALID_PROTOCOL_VERSION"), format!("{other} is not a valid TLS protocol version"))),
+            Some(other) => Err(error(
+                Some("ERR_TLS_INVALID_PROTOCOL_VERSION"),
+                format!("{other} is not a valid TLS protocol version"),
+            )),
         }
     };
     let (min, max) = (rank("minVersion", 12)?, rank("maxVersion", 13)?);
@@ -421,7 +463,10 @@ pub(crate) fn versions(options: &Value) -> Result<Vec<&'static SupportedProtocol
         allowed.push(&rustls::version::TLS13);
     }
     if allowed.is_empty() {
-        return Err(error(Some("ERR_TLS_INVALID_PROTOCOL_VERSION"), "no TLS protocol version this host supports is allowed"));
+        return Err(error(
+            Some("ERR_TLS_INVALID_PROTOCOL_VERSION"),
+            "no TLS protocol version this host supports is allowed",
+        ));
     }
     Ok(allowed)
 }
@@ -450,7 +495,8 @@ fn setup_error(failure: SetupError) -> Value {
 
 fn certified(context: &SecureContext, provider: &CryptoProvider) -> Result<Option<Arc<CertifiedKey>>, Value> {
     let (Some(cert), Some(key)) = (&context.cert, &context.key) else { return Ok(None) };
-    let key = private_key(key).ok_or_else(|| error(Some("ERR_OSSL_UNSUPPORTED"), "the private key could not be decoded"))?;
+    let key =
+        private_key(key).ok_or_else(|| error(Some("ERR_OSSL_UNSUPPORTED"), "the private key could not be decoded"))?;
     CertifiedKey::from_der(certificates(cert), key, provider)
         .map(|key| Some(Arc::new(key)))
         .map_err(|failure| error(Some("ERR_OSSL_X509_KEY_VALUES_MISMATCH"), failure.to_string()))
@@ -479,7 +525,8 @@ pub(crate) fn client(
     let name = servername.or(context.servername.as_deref()).unwrap_or(host);
     let name = ServerName::try_from(name.to_owned())
         .map_err(|_| error(Some("ERR_INVALID_ARG_VALUE"), format!("{name} is not a valid server name")))?;
-    let reject = options.get("rejectUnauthorized").and_then(Value::boolean).or(context.reject_unauthorized).unwrap_or(true);
+    let reject =
+        options.get("rejectUnauthorized").and_then(Value::boolean).or(context.reject_unauthorized).unwrap_or(true);
     let trust = Arc::new(ServerTrust {
         trust: trust(&context.ca, provider.clone()).map_err(setup_error)?,
         reject,
@@ -492,7 +539,8 @@ pub(crate) fn client(
         .with_custom_certificate_verifier(trust.clone());
     let mut config = match (&context.cert, &context.key) {
         (Some(cert), Some(key)) => {
-            let key = private_key(key).ok_or_else(|| error(Some("ERR_OSSL_UNSUPPORTED"), "the private key could not be decoded"))?;
+            let key = private_key(key)
+                .ok_or_else(|| error(Some("ERR_OSSL_UNSUPPORTED"), "the private key could not be decoded"))?;
             builder
                 .with_client_auth_cert(certificates(cert), key)
                 .map_err(|failure| error(Some("ERR_OSSL_X509_KEY_VALUES_MISMATCH"), failure.to_string()))?
@@ -726,7 +774,11 @@ impl ServerSetup {
             versions: versions(options)?,
             ticket_keys,
             handshake_timeout: Duration::from_millis(
-                options.get("handshakeTimeout").and_then(Value::number).filter(|timeout| *timeout > 0.0).unwrap_or(120_000.0) as u64,
+                options
+                    .get("handshakeTimeout")
+                    .and_then(Value::number)
+                    .filter(|timeout| *timeout > 0.0)
+                    .unwrap_or(120_000.0) as u64,
             ),
             built: None,
         };
@@ -761,8 +813,11 @@ impl ServerSetup {
         let builder = ServerConfig::builder_with_provider(provider)
             .with_protocol_versions(&self.versions)
             .map_err(|failure| error(Some("ERR_SSL_INVALID_CONTEXT"), failure.to_string()))?;
-        let builder =
-            if self.request_cert { builder.with_client_cert_verifier(trust.clone()) } else { builder.with_no_client_auth() };
+        let builder = if self.request_cert {
+            builder.with_client_cert_verifier(trust.clone())
+        } else {
+            builder.with_no_client_auth()
+        };
         let mut config = builder.with_cert_resolver(Arc::new(resolver));
         config.alpn_protocols = self.alpn.clone();
         let built = (TlsAcceptor::from(Arc::new(config)), trust);
@@ -807,10 +862,14 @@ impl ServerShared {
         jobs: mpsc::UnboundedSender<Job>,
     ) -> Result<(), Value> {
         if lock(&self.state).listening() {
-            return Err(error(Some("ERR_SERVER_ALREADY_LISTEN"), "Listen method has been called more than once without closing."));
+            return Err(error(
+                Some("ERR_SERVER_ALREADY_LISTEN"),
+                "Listen method has been called more than once without closing.",
+            ));
         }
         let listener = http::bind_tcp(host, port).await.map_err(http_error)?;
-        let local = listener.local_addr().map_err(|failure| http_error(http::socket_error(&failure, "listen", None)))?;
+        let local =
+            listener.local_addr().map_err(|failure| http_error(http::socket_error(&failure, "listen", None)))?;
         let server = self.clone();
         let task = tokio::spawn(server.accept(listener, registry, jobs));
         {
@@ -822,7 +881,12 @@ impl ServerShared {
         Ok(())
     }
 
-    async fn accept(self: Arc<Self>, listener: TcpListener, registry: Arc<Mutex<Registry>>, jobs: mpsc::UnboundedSender<Job>) {
+    async fn accept(
+        self: Arc<Self>,
+        listener: TcpListener,
+        registry: Arc<Mutex<Registry>>,
+        jobs: mpsc::UnboundedSender<Job>,
+    ) {
         loop {
             let (tcp, remote) = match listener.accept().await {
                 Ok(accepted) => accepted,
@@ -886,7 +950,11 @@ impl ServerShared {
             server: true,
             local: tcp.local_addr().ok(),
             remote: tcp.peer_addr().ok(),
-            own_certificate: lock(&self.setup).context.cert.as_deref().and_then(|cert| certificates(cert).into_iter().next()),
+            own_certificate: lock(&self.setup)
+                .context
+                .cert
+                .as_deref()
+                .and_then(|cert| certificates(cert).into_iter().next()),
             ..SocketInfo::default()
         };
         let timeout = lock(&self.setup).handshake_timeout;
@@ -900,7 +968,10 @@ impl ServerShared {
             Ok(stream) => stream,
             Err(failure) => {
                 let id = lock(&registry).next_accepted();
-                self.events.send("tlsClientError", object([("error", failure), ("socket", object([("id", id.into()), ("state", info.state())]))]));
+                self.events.send(
+                    "tlsClientError",
+                    object([("error", failure), ("socket", object([("id", id.into()), ("state", info.state())]))]),
+                );
                 return;
             }
         };

@@ -144,7 +144,8 @@ struct Resolver {
 
 impl Resolver {
     fn new(config: Option<ResolverConfig>) -> Result<Self, Error> {
-        let mut resolver = Self { servers: system_servers(), timeout: Duration::from_millis(2000), tries: 4, local: None };
+        let mut resolver =
+            Self { servers: system_servers(), timeout: Duration::from_millis(2000), tries: 4, local: None };
         let Some(config) = config else { return Ok(resolver) };
         if let Some(timeout) = config.options.timeout.filter(|timeout| *timeout >= 0) {
             resolver.timeout = Duration::from_millis(timeout as u64);
@@ -156,8 +157,10 @@ impl Resolver {
             resolver.timeout = resolver.timeout.min(Duration::from_millis(u64::from(max)));
         }
         if let Some(servers) = config.servers {
-            resolver.servers =
-                servers.iter().map(|server| parse_server(server).ok_or_else(|| invalid_ip(server))).collect::<Result<_, _>>()?;
+            resolver.servers = servers
+                .iter()
+                .map(|server| parse_server(server).ok_or_else(|| invalid_ip(server)))
+                .collect::<Result<_, _>>()?;
         }
         resolver.local = config.local_address;
         Ok(resolver)
@@ -218,7 +221,8 @@ impl Resolver {
                 }
             }
         };
-        let message = tokio::time::timeout(self.timeout, udp).await.map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
+        let message =
+            tokio::time::timeout(self.timeout, udp).await.map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
         if !message.truncated {
             return Ok(message);
         }
@@ -508,8 +512,7 @@ async fn resolve(config: Option<ResolverConfig>, name: &str, kind: u16, syscall:
         4 => return Err(ares("ENOTIMP", syscall, name)),
         _ => return Err(ares("EBADRESP", syscall, name)),
     }
-    let records: Vec<_> =
-        message.answers.into_iter().filter(|record| kind == ANY || record.kind == kind).collect();
+    let records: Vec<_> = message.answers.into_iter().filter(|record| kind == ANY || record.kind == kind).collect();
     if records.is_empty() {
         return Err(ares("ENODATA", syscall, name));
     }
@@ -521,7 +524,10 @@ async fn resolve_kind(config: Option<ResolverConfig>, name: &str, kind: u16) -> 
 }
 
 fn names(records: Vec<Record>) -> Vec<String> {
-    records.into_iter().filter_map(|record| if let Data::Name(name) = record.data { Some(name) } else { None }).collect()
+    records
+        .into_iter()
+        .filter_map(|record| if let Data::Name(name) = record.data { Some(name) } else { None })
+        .collect()
 }
 
 /// The name a PTR query asks about for `ip`.
@@ -687,7 +693,10 @@ impl Host for NodeView<'_> {
         if !options.all {
             addresses.truncate(1);
         }
-        Ok(Ok(addresses.into_iter().map(|ip| LookupAddress { address: ip.to_string(), family: family_of(ip) }).collect()))
+        Ok(Ok(addresses
+            .into_iter()
+            .map(|ip| LookupAddress { address: ip.to_string(), family: family_of(ip) })
+            .collect()))
     }
 
     async fn lookup_service(&mut self, address: String, port: u16) -> DnsResult<LookupServiceResult> {
@@ -709,12 +718,22 @@ impl Host for NodeView<'_> {
         })
     }
 
-    async fn resolve4(&mut self, hostname: String, _ttl: bool, resolver: Option<ResolverConfig>) -> DnsResult<Vec<AddressWithTtl>> {
+    async fn resolve4(
+        &mut self,
+        hostname: String,
+        _ttl: bool,
+        resolver: Option<ResolverConfig>,
+    ) -> DnsResult<Vec<AddressWithTtl>> {
         granted!(self);
         Ok(resolve_kind(resolver, &hostname, A).await.map(addresses))
     }
 
-    async fn resolve6(&mut self, hostname: String, _ttl: bool, resolver: Option<ResolverConfig>) -> DnsResult<Vec<AddressWithTtl>> {
+    async fn resolve6(
+        &mut self,
+        hostname: String,
+        _ttl: bool,
+        resolver: Option<ResolverConfig>,
+    ) -> DnsResult<Vec<AddressWithTtl>> {
         granted!(self);
         Ok(resolve_kind(resolver, &hostname, AAAA).await.map(addresses))
     }
@@ -726,14 +745,18 @@ impl Host for NodeView<'_> {
                 .into_iter()
                 .filter_map(|record| {
                     Some(match (record.kind, record.data) {
-                        (A, Data::Address(ip)) => AnyRecord::A(AddressWithTtl { address: ip.to_string(), ttl: record.ttl }),
+                        (A, Data::Address(ip)) => {
+                            AnyRecord::A(AddressWithTtl { address: ip.to_string(), ttl: record.ttl })
+                        }
                         (AAAA, Data::Address(ip)) => {
                             AnyRecord::Aaaa(AddressWithTtl { address: ip.to_string(), ttl: record.ttl })
                         }
                         (CNAME, Data::Name(name)) => AnyRecord::Cname(name),
                         (NS, Data::Name(name)) => AnyRecord::Ns(name),
                         (PTR, Data::Name(name)) => AnyRecord::Ptr(name),
-                        (_, Data::Mx(priority, exchange)) => AnyRecord::Mx(MxRecord { priority: u32::from(priority), exchange }),
+                        (_, Data::Mx(priority, exchange)) => {
+                            AnyRecord::Mx(MxRecord { priority: u32::from(priority), exchange })
+                        }
                         (_, Data::Txt(entries)) => AnyRecord::Txt(entries),
                         (_, Data::Soa(soa)) => AnyRecord::Soa(soa),
                         (_, Data::Srv(srv)) => AnyRecord::Srv(srv),
@@ -750,7 +773,10 @@ impl Host for NodeView<'_> {
     async fn resolve_caa(&mut self, hostname: String, resolver: Option<ResolverConfig>) -> DnsResult<Vec<CaaRecord>> {
         granted!(self);
         Ok(resolve_kind(resolver, &hostname, CAA).await.map(|records| {
-            records.into_iter().filter_map(|record| if let Data::Caa(caa) = record.data { Some(caa) } else { None }).collect()
+            records
+                .into_iter()
+                .filter_map(|record| if let Data::Caa(caa) = record.data { Some(caa) } else { None })
+                .collect()
         }))
     }
 
@@ -772,10 +798,17 @@ impl Host for NodeView<'_> {
         }))
     }
 
-    async fn resolve_naptr(&mut self, hostname: String, resolver: Option<ResolverConfig>) -> DnsResult<Vec<NaptrRecord>> {
+    async fn resolve_naptr(
+        &mut self,
+        hostname: String,
+        resolver: Option<ResolverConfig>,
+    ) -> DnsResult<Vec<NaptrRecord>> {
         granted!(self);
         Ok(resolve_kind(resolver, &hostname, NAPTR).await.map(|records| {
-            records.into_iter().filter_map(|record| if let Data::Naptr(naptr) = record.data { Some(naptr) } else { None }).collect()
+            records
+                .into_iter()
+                .filter_map(|record| if let Data::Naptr(naptr) = record.data { Some(naptr) } else { None })
+                .collect()
         }))
     }
 
@@ -802,21 +835,30 @@ impl Host for NodeView<'_> {
     async fn resolve_srv(&mut self, hostname: String, resolver: Option<ResolverConfig>) -> DnsResult<Vec<SrvRecord>> {
         granted!(self);
         Ok(resolve_kind(resolver, &hostname, SRV).await.map(|records| {
-            records.into_iter().filter_map(|record| if let Data::Srv(srv) = record.data { Some(srv) } else { None }).collect()
+            records
+                .into_iter()
+                .filter_map(|record| if let Data::Srv(srv) = record.data { Some(srv) } else { None })
+                .collect()
         }))
     }
 
     async fn resolve_tlsa(&mut self, hostname: String, resolver: Option<ResolverConfig>) -> DnsResult<Vec<TlsaRecord>> {
         granted!(self);
         Ok(resolve_kind(resolver, &hostname, TLSA).await.map(|records| {
-            records.into_iter().filter_map(|record| if let Data::Tlsa(tlsa) = record.data { Some(tlsa) } else { None }).collect()
+            records
+                .into_iter()
+                .filter_map(|record| if let Data::Tlsa(tlsa) = record.data { Some(tlsa) } else { None })
+                .collect()
         }))
     }
 
     async fn resolve_txt(&mut self, hostname: String, resolver: Option<ResolverConfig>) -> DnsResult<Vec<Vec<String>>> {
         granted!(self);
         Ok(resolve_kind(resolver, &hostname, TXT).await.map(|records| {
-            records.into_iter().filter_map(|record| if let Data::Txt(txt) = record.data { Some(txt) } else { None }).collect()
+            records
+                .into_iter()
+                .filter_map(|record| if let Data::Txt(txt) = record.data { Some(txt) } else { None })
+                .collect()
         }))
     }
 

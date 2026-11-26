@@ -33,7 +33,8 @@ impl NodeTlsProvider {
     /// empty, and failing handshakes that take longer than `handshake_timeout`.
     pub fn new(ca: &[Vec<u8>], handshake_timeout: Duration) -> anyhow::Result<Self> {
         let provider = crypto();
-        let verifier = trust(ca, provider.clone()).map_err(|failure| anyhow::anyhow!("{}: {}", failure.code, failure.message))?;
+        let verifier =
+            trust(ca, provider.clone()).map_err(|failure| anyhow::anyhow!("{}: {}", failure.code, failure.message))?;
         let mut config = ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()?
             .dangerous()
@@ -58,16 +59,19 @@ impl TlsProvider for NodeTlsProvider {
         let connector = TlsConnector::from(self.config.clone());
         let timeout = self.handshake_timeout;
         Box::pin(async move {
-            let name = ServerName::try_from(server_name.clone()).map_err(|_| Error::msg(format!("invalid server name {server_name}")))?;
+            let name = ServerName::try_from(server_name.clone())
+                .map_err(|_| Error::msg(format!("invalid server name {server_name}")))?;
             match tokio::time::timeout(timeout, connector.connect(name, transport)).await {
                 Err(_) => Err(Error::msg("TLS handshake timed out")),
-                Ok(Err(failure)) => Err(Error::msg(match failure.get_ref().and_then(|inner| inner.downcast_ref::<rustls::Error>()) {
-                    Some(tls) => {
-                        let (code, message) = describe(tls, &server_name);
-                        format!("{code}: {message}")
-                    }
-                    None => failure.to_string(),
-                })),
+                Ok(Err(failure)) => {
+                    Err(Error::msg(match failure.get_ref().and_then(|inner| inner.downcast_ref::<rustls::Error>()) {
+                        Some(tls) => {
+                            let (code, message) = describe(tls, &server_name);
+                            format!("{code}: {message}")
+                        }
+                        None => failure.to_string(),
+                    }))
+                }
                 Ok(Ok(stream)) => Ok(Box::new(stream) as Box<dyn TlsStream>),
             }
         })

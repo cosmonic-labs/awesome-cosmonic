@@ -24,17 +24,50 @@ macro_rules! with_digest {
     ($name:expr, |$hash:ident| $body:expr) => {{
         // OpenSSL matches digest names without regard to case, and accepts both spellings.
         match $name.to_ascii_lowercase().replace('_', "-").as_str() {
-            "sha1" | "sha-1" => { type $hash = sha1::Sha1; Ok($body) }
-            "sha224" | "sha-224" => { type $hash = sha2::Sha224; Ok($body) }
-            "sha256" | "sha-256" => { type $hash = sha2::Sha256; Ok($body) }
-            "sha384" | "sha-384" => { type $hash = sha2::Sha384; Ok($body) }
-            "sha512" | "sha-512" => { type $hash = sha2::Sha512; Ok($body) }
-            "sha512-224" => { type $hash = sha2::Sha512_224; Ok($body) }
-            "sha512-256" => { type $hash = sha2::Sha512_256; Ok($body) }
-            "sha3-224" => { type $hash = sha3::Sha3_224; Ok($body) }
-            "sha3-256" => { type $hash = sha3::Sha3_256; Ok($body) }
-            "sha3-384" => { type $hash = sha3::Sha3_384; Ok($body) }
-            "sha3-512" => { type $hash = sha3::Sha3_512; Ok($body) }
+            "sha1" | "sha-1" => {
+                type $hash = sha1::Sha1;
+                Ok($body)
+            }
+            "sha224" | "sha-224" => {
+                type $hash = sha2::Sha224;
+                Ok($body)
+            }
+            "sha256" | "sha-256" => {
+                type $hash = sha2::Sha256;
+                Ok($body)
+            }
+            "sha384" | "sha-384" => {
+                type $hash = sha2::Sha384;
+                Ok($body)
+            }
+            "sha512" | "sha-512" => {
+                type $hash = sha2::Sha512;
+                Ok($body)
+            }
+            "sha512-224" => {
+                type $hash = sha2::Sha512_224;
+                Ok($body)
+            }
+            "sha512-256" => {
+                type $hash = sha2::Sha512_256;
+                Ok($body)
+            }
+            "sha3-224" => {
+                type $hash = sha3::Sha3_224;
+                Ok($body)
+            }
+            "sha3-256" => {
+                type $hash = sha3::Sha3_256;
+                Ok($body)
+            }
+            "sha3-384" => {
+                type $hash = sha3::Sha3_384;
+                Ok($body)
+            }
+            "sha3-512" => {
+                type $hash = sha3::Sha3_512;
+                Ok($body)
+            }
             _ => Err(invalid_digest(&$name)),
         }
     }};

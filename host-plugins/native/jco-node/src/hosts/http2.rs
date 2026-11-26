@@ -101,10 +101,13 @@ fn session_error(error: h2::Error) -> Error {
     if let Some(io) = error.get_io() {
         return from_http(http::socket_error(io, "read", None));
     }
-    plain("ERR_HTTP2_ERROR", match error.reason() {
-        Some(reason) => format!("Protocol error: {reason:?}"),
-        None => error.to_string(),
-    })
+    plain(
+        "ERR_HTTP2_ERROR",
+        match error.reason() {
+            Some(reason) => format!("Protocol error: {reason:?}"),
+            None => error.to_string(),
+        },
+    )
 }
 
 fn tls_required() -> Error {
@@ -117,7 +120,6 @@ fn tls_required() -> Error {
 fn setup_error(error: tls_config::SetupError) -> Error {
     plain(error.code, error.message)
 }
-
 
 /// The settings Node advertises by default, which this host also uses.
 fn default_settings() -> Http2Settings {
@@ -136,10 +138,12 @@ fn default_settings() -> Http2Settings {
 fn header_map(fields: &[Header]) -> Result<::http::HeaderMap, Error> {
     let mut map = ::http::HeaderMap::new();
     for field in fields.iter().filter(|field| !field.name.starts_with(':')) {
-        let name = ::http::HeaderName::from_bytes(field.name.to_ascii_lowercase().as_bytes())
-            .map_err(|_| plain("ERR_INVALID_HTTP_TOKEN", format!("Header name must be a valid HTTP token [\"{}\"]", field.name)))?;
-        let value = ::http::HeaderValue::from_bytes(&field.value)
-            .map_err(|_| plain("ERR_INVALID_CHAR", format!("Invalid character in header content [\"{}\"]", field.name)))?;
+        let name = ::http::HeaderName::from_bytes(field.name.to_ascii_lowercase().as_bytes()).map_err(|_| {
+            plain("ERR_INVALID_HTTP_TOKEN", format!("Header name must be a valid HTTP token [\"{}\"]", field.name))
+        })?;
+        let value = ::http::HeaderValue::from_bytes(&field.value).map_err(|_| {
+            plain("ERR_INVALID_CHAR", format!("Invalid character in header content [\"{}\"]", field.name))
+        })?;
         map.append(name, value);
     }
     Ok(map)
@@ -240,7 +244,9 @@ async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         Ok(connection) => connection,
         Err(error) => {
             if reportable(&error) {
-                let _ = shared.jobs.send(Job::Http2ServerError { listener: shared.error_listener, error: session_error(error) });
+                let _ = shared
+                    .jobs
+                    .send(Job::Http2ServerError { listener: shared.error_listener, error: session_error(error) });
             }
             return;
         }
@@ -252,7 +258,9 @@ async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             }
             Err(error) => {
                 if reportable(&error) {
-                    let _ = shared.jobs.send(Job::Http2ServerError { listener: shared.error_listener, error: session_error(error) });
+                    let _ = shared
+                        .jobs
+                        .send(Job::Http2ServerError { listener: shared.error_listener, error: session_error(error) });
                 }
                 break;
             }
@@ -283,15 +291,8 @@ async fn answer(
     }
     headers.extend(fields_of(&parts.headers));
     let (reply, answered) = oneshot::channel();
-    let incoming = IncomingStream {
-        listener: shared.listener,
-        session_id,
-        id,
-        headers,
-        body,
-        remote: Some(remote),
-        reply,
-    };
+    let incoming =
+        IncomingStream { listener: shared.listener, session_id, id, headers, body, remote: Some(remote), reply };
     if shared.jobs.send(Job::Http2Stream(Box::new(incoming))).is_err() {
         return;
     }
@@ -405,7 +406,12 @@ impl ClientSession {
     }
 }
 
-async fn connect(host: String, port: u16, settings: Http2Settings, tls: Option<TlsConnector>) -> Result<Connected, Error> {
+async fn connect(
+    host: String,
+    port: u16,
+    settings: Http2Settings,
+    tls: Option<TlsConnector>,
+) -> Result<Connected, Error> {
     let addresses = http::resolve(&host, port).await.map_err(from_http)?;
     let socket = http::connect(&addresses, None).await.map_err(from_http)?;
     let _ = socket.set_nodelay(true);
@@ -423,7 +429,10 @@ async fn connect(host: String, port: u16, settings: Http2Settings, tls: Option<T
     }
 }
 
-async fn handshake<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(socket: S, settings: Http2Settings) -> Result<Connected, Error> {
+async fn handshake<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+    socket: S,
+    settings: Http2Settings,
+) -> Result<Connected, Error> {
     let mut builder = h2::client::Builder::new();
     if let Some(size) = settings.initial_window_size {
         builder.initial_window_size(size);
@@ -469,7 +478,12 @@ impl NodeView<'_> {
 impl Host for NodeView<'_> {}
 
 impl HostServer for NodeView<'_> {
-    async fn new(&mut self, options: ServerOptions, listener: u32, error_listener: u32) -> wasmtime::Result<Resource<Http2Server>> {
+    async fn new(
+        &mut self,
+        options: ServerOptions,
+        listener: u32,
+        error_listener: u32,
+    ) -> wasmtime::Result<Resource<Http2Server>> {
         let settings = options.settings.clone();
         // Jco releases the secure context as soon as the server is constructed, so it is
         // resolved now rather than at `listen`.
@@ -541,7 +555,9 @@ impl HostServer for NodeView<'_> {
                                 Ok(tls) => serve_connection(shared, tls, remote).await,
                                 Err(error) => {
                                     let error = from_http(http::socket_error(&error, "read", None));
-                                    let _ = shared.jobs.send(Job::Http2ServerError { listener: shared.error_listener, error });
+                                    let _ = shared
+                                        .jobs
+                                        .send(Job::Http2ServerError { listener: shared.error_listener, error });
                                 }
                             }
                         });
@@ -649,12 +665,17 @@ impl HostClientSession for NodeView<'_> {
         let default_authority = session.authority.clone();
         let started = async {
             let method = pseudo(&headers, ":method").unwrap_or(b"GET");
-            let method = ::http::Method::from_bytes(method).map_err(|_| plain("ERR_HTTP2_INVALID_HEADER_VALUE", "Invalid :method"))?;
-            let path = pseudo(&headers, ":path").map(|path| String::from_utf8_lossy(path).into_owned()).unwrap_or_else(|| "/".into());
+            let method = ::http::Method::from_bytes(method)
+                .map_err(|_| plain("ERR_HTTP2_INVALID_HEADER_VALUE", "Invalid :method"))?;
+            let path = pseudo(&headers, ":path")
+                .map(|path| String::from_utf8_lossy(path).into_owned())
+                .unwrap_or_else(|| "/".into());
             let authority = pseudo(&headers, ":authority")
                 .map(|value| String::from_utf8_lossy(value).into_owned())
                 .unwrap_or_else(|| default_authority.to_string());
-            let scheme = pseudo(&headers, ":scheme").map(|value| String::from_utf8_lossy(value).into_owned()).unwrap_or_else(|| scheme.to_string());
+            let scheme = pseudo(&headers, ":scheme")
+                .map(|value| String::from_utf8_lossy(value).into_owned())
+                .unwrap_or_else(|| scheme.to_string());
             let uri = ::http::Uri::builder()
                 .scheme(scheme.as_str())
                 .authority(authority.as_str())
@@ -707,7 +728,11 @@ impl HostClientSession for NodeView<'_> {
         Ok(Ok(()))
     }
 
-    async fn settings(&mut self, self_: Resource<ClientSession>, settings: Http2Settings) -> Http2Result<Http2Settings> {
+    async fn settings(
+        &mut self,
+        self_: Resource<ClientSession>,
+        settings: Http2Settings,
+    ) -> Http2Result<Http2Settings> {
         // h2 settles settings at the handshake; report them back as Node reports the ones it
         // sent.
         let session = self.table.get_mut(&self_)?;
@@ -730,7 +755,13 @@ impl HostClientSession for NodeView<'_> {
         })
     }
 
-    async fn goaway(&mut self, self_: Resource<ClientSession>, _code: u32, _last: Option<u32>, _data: Vec<u8>) -> Http2Result<()> {
+    async fn goaway(
+        &mut self,
+        self_: Resource<ClientSession>,
+        _code: u32,
+        _last: Option<u32>,
+        _data: Vec<u8>,
+    ) -> Http2Result<()> {
         // A client cannot send GOAWAY through h2; closing has the same effect on new streams.
         HostClientSession::close(self, self_).await
     }

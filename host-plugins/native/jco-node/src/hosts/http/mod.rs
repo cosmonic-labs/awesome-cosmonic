@@ -67,11 +67,7 @@ pub(crate) fn plain(name: &str, code: &str, message: impl Into<String>) -> Error
 /// A libuv failure on a socket call, worded as Node words it: `connect ECONNREFUSED 1.2.3.4:5`.
 pub(crate) fn socket_error(error: &io::Error, syscall: &str, address: Option<SocketAddr>) -> Error {
     if error.kind() == io::ErrorKind::TimedOut && error.raw_os_error().is_none() {
-        return Error {
-            message: error.to_string(),
-            syscall: Some(syscall.into()),
-            ..plain("Error", "ETIMEDOUT", "")
-        };
+        return Error { message: error.to_string(), syscall: Some(syscall.into()), ..plain("Error", "ETIMEDOUT", "") };
     }
     if error.raw_os_error().is_none() {
         // A protocol failure rather than an OS one: Node's parser and socket hang-ups.
@@ -212,11 +208,15 @@ fn handshake_error(error: &io::Error, servername: &str) -> Error {
     }
 }
 
-async fn with_timeout<T>(limit: Option<u32>, syscall: &str, work: impl Future<Output = io::Result<T>>) -> io::Result<T> {
+async fn with_timeout<T>(
+    limit: Option<u32>,
+    syscall: &str,
+    work: impl Future<Output = io::Result<T>>,
+) -> io::Result<T> {
     match limit {
-        Some(limit) => {
-            tokio::time::timeout(Duration::from_millis(u64::from(limit)), work).await.unwrap_or_else(|_| Err(timed_out(syscall)))
-        }
+        Some(limit) => tokio::time::timeout(Duration::from_millis(u64::from(limit)), work)
+            .await
+            .unwrap_or_else(|_| Err(timed_out(syscall))),
         None => work.await,
     }
 }
@@ -544,11 +544,13 @@ async fn write_response<W: AsyncWrite + Unpin>(
         }
     }
     let mut headers = response.headers;
-    let has_body = !(method.eq_ignore_ascii_case("HEAD") || matches!(response.status, 204 | 304) || response.status < 200);
+    let has_body =
+        !(method.eq_ignore_ascii_case("HEAD") || matches!(response.status, 204 | 304) || response.status < 200);
     if wire::header(&headers, "date").is_none() {
         headers.push(("Date".into(), wire::http_date(SystemTime::now()).into_bytes()));
     }
-    let explicit = wire::header(&headers, "content-length").is_some() || wire::header(&headers, "transfer-encoding").is_some();
+    let explicit =
+        wire::header(&headers, "content-length").is_some() || wire::header(&headers, "transfer-encoding").is_some();
     // HTTP/1.0 has no chunked framing, so an unframed body there ends with the connection.
     let chunked = has_body && !explicit && minor >= 1;
     let keep_alive = keep_alive && (explicit || chunked || !has_body);
@@ -657,7 +659,12 @@ impl HostClientRequest for NodeView<'_> {
         Ok(Some(self.table.push(HttpConnection { shared, owned: false })?))
     }
 
-    async fn finish(&mut self, self_: Resource<ClientRequest>, headers: Vec<Header>, body: Vec<u8>) -> HttpResult<bool> {
+    async fn finish(
+        &mut self,
+        self_: Resource<ClientRequest>,
+        headers: Vec<Header>,
+        body: Vec<u8>,
+    ) -> HttpResult<bool> {
         let request = self.table.get_mut(&self_)?;
         let Some(mut options) = request.finish.take() else {
             return Ok(Err(plain("Error", "ERR_STREAM_WRITE_AFTER_END", "write after end")));
@@ -742,7 +749,12 @@ impl HostConnection for NodeView<'_> {
         Ok(())
     }
 
-    async fn set_keep_alive(&mut self, _self_: Resource<HttpConnection>, _value: bool, _delay: u32) -> wasmtime::Result<()> {
+    async fn set_keep_alive(
+        &mut self,
+        _self_: Resource<HttpConnection>,
+        _value: bool,
+        _delay: u32,
+    ) -> wasmtime::Result<()> {
         Ok(())
     }
 

@@ -79,10 +79,7 @@ pub fn to_json(value: &Val) -> anyhow::Result<Value> {
             Err(payload) => {
                 let mut object = Map::new();
                 object.insert("tag".into(), Value::String("err".into()));
-                object.insert(
-                    "val".into(),
-                    payload.as_deref().map(to_json).transpose()?.unwrap_or(Value::Null),
-                );
+                object.insert("val".into(), payload.as_deref().map(to_json).transpose()?.unwrap_or(Value::Null));
                 Value::Object(object)
             }
         },
@@ -161,9 +158,7 @@ pub fn from_json(value: &Value, ty: &Type) -> anyhow::Result<Val> {
             if items.len() != types.len() {
                 bail!("a tuple of {} was given {} values", types.len(), items.len());
             }
-            Val::Tuple(
-                items.iter().zip(&types).map(|(item, ty)| from_json(item, ty)).collect::<anyhow::Result<_>>()?,
-            )
+            Val::Tuple(items.iter().zip(&types).map(|(item, ty)| from_json(item, ty)).collect::<anyhow::Result<_>>()?)
         }
         Type::Variant(variant) => {
             let tag = value.get("tag").and_then(Value::as_str).with_context(|| format!("{value} has no tag"))?;

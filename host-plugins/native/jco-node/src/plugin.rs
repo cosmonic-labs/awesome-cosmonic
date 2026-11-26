@@ -76,10 +76,7 @@ impl JcoNode {
         if let Some(instance) = lock(&self.instances).get(&id) {
             return instance.clone();
         }
-        let template = lock(&self.templates)
-            .get(&*shared.active_ctx.component_id)
-            .cloned()
-            .unwrap_or_default();
+        let template = lock(&self.templates).get(&*shared.active_ctx.component_id).cloned().unwrap_or_default();
         let instance = NodeInstance::new(&template);
         lock(&self.instances).insert(id.clone(), instance.clone());
         // The table is dropped with the store, which is the only signal a plugin gets that an
@@ -228,8 +225,7 @@ impl HostPlugin for JcoNode {
     fn world(&self) -> WitWorld {
         let interfaces = Capability::ALL.map(Capability::interface).join(",");
         WitWorld {
-            imports: [WitInterface::from(format!("jco:node/{interfaces},types@{PACKAGE_VERSION}").as_str())]
-                .into(),
+            imports: [WitInterface::from(format!("jco:node/{interfaces},types@{PACKAGE_VERSION}").as_str())].into(),
             ..Default::default()
         }
     }

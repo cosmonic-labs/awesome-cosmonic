@@ -82,7 +82,11 @@ impl SecureContext {
             cert: options.get("cert").and_then(Value::material),
             ca: options.get("ca").map(Value::materials).unwrap_or_default(),
             reject_unauthorized: options.get("rejectUnauthorized").and_then(Value::boolean),
-            servername: options.get("servername").and_then(Value::text).filter(|name| !name.is_empty()).map(str::to_owned),
+            servername: options
+                .get("servername")
+                .and_then(Value::text)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned),
         }
     }
 
@@ -138,7 +142,11 @@ impl NodeView<'_> {
 
     fn certificates(&self, kind: &str) -> Result<Value, Error> {
         let system = || -> Vec<String> {
-            rustls_native_certs::load_native_certs().certs.iter().map(|certificate| certificate::pem(certificate)).collect()
+            rustls_native_certs::load_native_certs()
+                .certs
+                .iter()
+                .map(|certificate| certificate::pem(certificate))
+                .collect()
         };
         let pems = match kind {
             "default" => {
@@ -146,7 +154,11 @@ impl NodeView<'_> {
                 if defaults.is_empty() {
                     system()
                 } else {
-                    defaults.iter().flat_map(|ca| tls_config::certificates(ca)).map(|der| certificate::pem(&der)).collect()
+                    defaults
+                        .iter()
+                        .flat_map(|ca| tls_config::certificates(ca))
+                        .map(|der| certificate::pem(&der))
+                        .collect()
                 }
             }
             // Node's bundled store is Mozilla's; this host has no copy of its own, so it lists
@@ -179,11 +191,10 @@ impl NodeView<'_> {
         match operation {
             Kind::State => Ok(lock(&info).state()),
             Kind::Address => Ok(sockets::address(lock(&info).local)),
-            Kind::Certificate => {
-                Ok(lock(&info).own_certificate.as_ref().map_or(Value::Object(Vec::new()), |own| {
-                    certificate::describe(std::slice::from_ref(own), false)
-                }))
-            }
+            Kind::Certificate => Ok(lock(&info)
+                .own_certificate
+                .as_ref()
+                .map_or(Value::Object(Vec::new()), |own| certificate::describe(std::slice::from_ref(own), false))),
             Kind::PeerCertificate => {
                 Ok(certificate::describe(&lock(&info).peer_chain, argument(0).boolean().unwrap_or(false)))
             }
@@ -200,7 +211,10 @@ impl NodeView<'_> {
                 }
                 let length = argument(0).number().filter(|length| *length >= 0.0 && *length <= 65_536.0);
                 let Some(length) = length else {
-                    return Err(Error { name: "RangeError".into(), ..coded("ERR_OUT_OF_RANGE", "The value of \"length\" is out of range.") });
+                    return Err(Error {
+                        name: "RangeError".into(),
+                        ..coded("ERR_OUT_OF_RANGE", "The value of \"length\" is out of range.")
+                    });
                 };
                 let label = argument(1).material().unwrap_or_default();
                 let context = match argument(2) {
@@ -247,23 +261,33 @@ impl NodeView<'_> {
                     "renegotiate",
                     object([
                         ("token", token),
-                        ("error", wire::error(Some("ERR_TLS_RENEGOTIATE"), "Attempt to renegotiate TLS session failed")),
+                        (
+                            "error",
+                            wire::error(Some("ERR_TLS_RENEGOTIATE"), "Attempt to renegotiate TLS session failed"),
+                        ),
                     ]),
                 );
                 Ok(Value::Bool(false))
             }
             Kind::EnableTrace => Err(unsupported("tls.TLSSocket.enableTrace()", "rustls has no protocol trace")),
-            Kind::KeyCert => Err(unsupported("tls.TLSSocket.setKeyCert()", "rustls cannot change a connection's certificate")),
-            Kind::SetSession => Err(unsupported("tls.TLSSocket.setSession()", "rustls keeps its sessions to itself")),
-            Kind::SetServername => {
-                Err(unsupported("tls.TLSSocket.setServername()", "the server name is sent from tls.connect()'s options"))
+            Kind::KeyCert => {
+                Err(unsupported("tls.TLSSocket.setKeyCert()", "rustls cannot change a connection's certificate"))
             }
+            Kind::SetSession => Err(unsupported("tls.TLSSocket.setSession()", "rustls keeps its sessions to itself")),
+            Kind::SetServername => Err(unsupported(
+                "tls.TLSSocket.setServername()",
+                "the server name is sent from tls.connect()'s options",
+            )),
         }
     }
 
     async fn server_operation(&mut self, id: u32, operation: ServerOperationKind, args: Value) -> Result<Value, Error> {
         let registry = self.registry();
-        let server = lock(&registry).servers.get(&id).cloned().ok_or_else(|| coded("ERR_SERVER_NOT_RUNNING", "Server is not running."))?;
+        let server = lock(&registry)
+            .servers
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| coded("ERR_SERVER_NOT_RUNNING", "Server is not running."))?;
         let argument = |index: usize| args.at(index).cloned().unwrap_or(Value::Undefined);
         use ServerOperationKind as Kind;
         match operation {
@@ -296,7 +320,10 @@ impl NodeView<'_> {
                     });
                 }
                 let host = options.get("host").and_then(Value::text).map(str::to_owned);
-                server.listen(host.as_deref(), port as u16, registry, self.node.jobs.clone()).await.map_err(to_error)?;
+                server
+                    .listen(host.as_deref(), port as u16, registry, self.node.jobs.clone())
+                    .await
+                    .map_err(to_error)?;
                 Ok(Value::Undefined)
             }
             Kind::Close => {
@@ -304,7 +331,9 @@ impl NodeView<'_> {
                 Ok(Value::Undefined)
             }
             Kind::Connections => {
-                server.events.send("connections", object([("token", argument(0)), ("count", server.connections().into())]));
+                server
+                    .events
+                    .send("connections", object([("token", argument(0)), ("count", server.connections().into())]));
                 Ok(Value::Undefined)
             }
             Kind::Ref | Kind::Unref => Ok(Value::Undefined),
@@ -327,8 +356,9 @@ impl NodeView<'_> {
                 Ok(Value::Undefined)
             }
             Kind::AddContext => {
-                let hostname = argument(0).text().map(str::to_owned).ok_or_else(|| {
-                    Error { name: "TypeError".into(), ..coded("ERR_INVALID_ARG_TYPE", "The \"hostname\" argument must be of type string") }
+                let hostname = argument(0).text().map(str::to_owned).ok_or_else(|| Error {
+                    name: "TypeError".into(),
+                    ..coded("ERR_INVALID_ARG_TYPE", "The \"hostname\" argument must be of type string")
                 })?;
                 let context = match argument(1) {
                     Value::Number(context) => self.context_for(&object([("contextId", context.into())]))?,
@@ -353,8 +383,14 @@ impl NodeView<'_> {
     fn command(&self, id: u32, command: Command) -> Result<(), Error> {
         let registry = self.registry();
         let registry = lock(&registry);
-        let socket = registry.sockets.get(&id).ok_or_else(|| coded("ERR_STREAM_DESTROYED", "Cannot call write after a stream was destroyed"))?;
-        socket.commands.send(command).map_err(|_| coded("ERR_STREAM_DESTROYED", "Cannot call write after a stream was destroyed"))
+        let socket = registry
+            .sockets
+            .get(&id)
+            .ok_or_else(|| coded("ERR_STREAM_DESTROYED", "Cannot call write after a stream was destroyed"))?;
+        socket
+            .commands
+            .send(command)
+            .map_err(|_| coded("ERR_STREAM_DESTROYED", "Cannot call write after a stream was destroyed"))
     }
 }
 
@@ -450,14 +486,22 @@ impl Host for NodeView<'_> {
                 return Err(coded("ERR_INVALID_STATE", format!("TLS handle {id} is already in use")));
             }
             let context = self.context_for(&options)?;
-            let host = options.get("host").and_then(Value::text).filter(|host| !host.is_empty()).unwrap_or("localhost").to_owned();
+            let host = options
+                .get("host")
+                .and_then(Value::text)
+                .filter(|host| !host.is_empty())
+                .unwrap_or("localhost")
+                .to_owned();
             let port = match options.get("port") {
                 Some(Value::Number(port)) => *port,
                 Some(Value::Text(port)) => port.parse().unwrap_or(-1.0),
                 _ => -1.0,
             };
             if !(1.0..=65_535.0).contains(&port) || port.fract() != 0.0 {
-                return Err(Error { name: "RangeError".into(), ..coded("ERR_SOCKET_BAD_PORT", "Port should be > 0 and < 65536.") });
+                return Err(Error {
+                    name: "RangeError".into(),
+                    ..coded("ERR_SOCKET_BAD_PORT", "Port should be > 0 and < 65536.")
+                });
             }
             let (connector, trust, name) = sockets::client(&context, &options, &host).map_err(to_error)?;
             let plan = Connect { host, port: port as u16, name, connector, trust, timeout: None };

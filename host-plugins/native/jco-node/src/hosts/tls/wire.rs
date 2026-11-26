@@ -24,7 +24,11 @@ pub(crate) enum Value {
 /// An object from `(key, value)` pairs, leaving out the `Undefined` ones as Node's would lack them.
 pub(crate) fn object<const N: usize>(entries: [(&str, Value); N]) -> Value {
     Value::Object(
-        entries.into_iter().filter(|(_, value)| *value != Value::Undefined).map(|(key, value)| (key.to_owned(), value)).collect(),
+        entries
+            .into_iter()
+            .filter(|(_, value)| *value != Value::Undefined)
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect(),
     )
 }
 
@@ -33,12 +37,18 @@ pub(crate) fn error(code: Option<&str>, message: impl Into<String>) -> Value {
     error_with(code, message, [])
 }
 
-pub(crate) fn error_with<const N: usize>(code: Option<&str>, message: impl Into<String>, extra: [(&str, Value); N]) -> Value {
+pub(crate) fn error_with<const N: usize>(
+    code: Option<&str>,
+    message: impl Into<String>,
+    extra: [(&str, Value); N],
+) -> Value {
     let mut entries = vec![("message".to_owned(), Value::Text(message.into()))];
     if let Some(code) = code {
         entries.push(("code".to_owned(), Value::Text(code.to_owned())));
     }
-    entries.extend(extra.into_iter().filter(|(_, value)| *value != Value::Undefined).map(|(key, value)| (key.to_owned(), value)));
+    entries.extend(
+        extra.into_iter().filter(|(_, value)| *value != Value::Undefined).map(|(key, value)| (key.to_owned(), value)),
+    );
     Value::Error("Error".into(), entries)
 }
 
@@ -142,7 +152,10 @@ impl Value {
 }
 
 fn encode_value(value: &Value, nodes: &mut Vec<serde_json::Value>, parents: &mut Vec<usize>) -> serde_json::Value {
-    let node = |kind: &str, nodes: &mut Vec<serde_json::Value>, parents: &mut Vec<usize>, build: &dyn Fn(&mut Vec<serde_json::Value>, &mut Vec<usize>) -> serde_json::Value| {
+    let node = |kind: &str,
+                nodes: &mut Vec<serde_json::Value>,
+                parents: &mut Vec<usize>,
+                build: &dyn Fn(&mut Vec<serde_json::Value>, &mut Vec<usize>) -> serde_json::Value| {
         let index = nodes.len();
         nodes.push(serde_json::Value::Null);
         parents.push(index);
@@ -210,7 +223,8 @@ pub(crate) fn decode(text: &str) -> Option<Value> {
                                 .unwrap_or_default(),
                         ),
                         Some("array") => Value::Array(
-                            data.map(|items| items.iter().map(|item| visit(item, nodes, open)).collect()).unwrap_or_default(),
+                            data.map(|items| items.iter().map(|item| visit(item, nodes, open)).collect())
+                                .unwrap_or_default(),
                         ),
                         _ => {
                             let entries = data
@@ -219,7 +233,10 @@ pub(crate) fn decode(text: &str) -> Option<Value> {
                                         .iter()
                                         .filter_map(|entry| {
                                             let entry = entry.as_array()?;
-                                            Some((entry.first()?.as_str()?.to_owned(), visit(entry.get(1)?, nodes, open)))
+                                            Some((
+                                                entry.first()?.as_str()?.to_owned(),
+                                                visit(entry.get(1)?, nodes, open),
+                                            ))
                                         })
                                         .collect()
                                 })

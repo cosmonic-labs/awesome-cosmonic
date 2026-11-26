@@ -298,9 +298,7 @@ impl Host for NodeView<'_> {
                 _ => {
                     return Ok(Err(plain(
                         "TypeError",
-                        format!(
-                            "The \"code\" argument must be of type number. Received type string ('{text}')"
-                        ),
+                        format!("The \"code\" argument must be of type number. Received type string ('{text}')"),
                         "ERR_INVALID_ARG_TYPE",
                     )));
                 }
@@ -359,8 +357,7 @@ impl Host for NodeView<'_> {
         let target = self.node.resolve(&directory);
         let from = self.node.process().cwd.to_string_lossy().into_owned();
         let failure = |error: UvError| {
-            let mut failed =
-                uv(error, "chdir", errno::syscall_message(error, "chdir", Some(&from), Some(&directory)));
+            let mut failed = uv(error, "chdir", errno::syscall_message(error, "chdir", Some(&from), Some(&directory)));
             failed.path = Some(from.clone());
             failed
         };
@@ -550,7 +547,9 @@ impl Host for NodeView<'_> {
                 Err(_) => {
                     return Ok(Err(plain(
                         "TypeError",
-                        format!("The argument 'mask' must be a 32-bit unsigned integer or an octal string. Received '{text}'"),
+                        format!(
+                            "The argument 'mask' must be a 32-bit unsigned integer or an octal string. Received '{text}'"
+                        ),
                         "ERR_INVALID_ARG_VALUE",
                     )));
                 }

@@ -10,9 +10,9 @@ use rustls::{
         danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
         verify_server_name,
     },
-    server::ParsedCertificate,
     crypto::CryptoProvider,
     pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime, pem::PemObject},
+    server::ParsedCertificate,
 };
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
@@ -29,21 +29,29 @@ pub(crate) struct SetupError {
 pub(crate) fn describe(error: &rustls::Error, servername: &str) -> (&'static str, String) {
     use rustls::{CertificateError, Error as Tls};
     match error {
-        Tls::InvalidCertificate(CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. }) => (
+        Tls::InvalidCertificate(
+            CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. },
+        ) => (
             "ERR_TLS_CERT_ALTNAME_INVALID",
-            format!("Hostname/IP does not match certificate's altnames: Host: {servername}. is not in the cert's altnames"),
+            format!(
+                "Hostname/IP does not match certificate's altnames: Host: {servername}. is not in the cert's altnames"
+            ),
         ),
         Tls::InvalidCertificate(CertificateError::UnknownIssuer) => {
             ("UNABLE_TO_VERIFY_LEAF_SIGNATURE", "unable to verify the first certificate".to_owned())
         }
         // webpki's view of a self-signed certificate nobody trusts.
-        Tls::InvalidCertificate(CertificateError::Other(other)) if format!("{other:?}").contains("CaUsedAsEndEntity") => {
+        Tls::InvalidCertificate(CertificateError::Other(other))
+            if format!("{other:?}").contains("CaUsedAsEndEntity") =>
+        {
             ("DEPTH_ZERO_SELF_SIGNED_CERT", "self-signed certificate".to_owned())
         }
         Tls::InvalidCertificate(CertificateError::Expired | CertificateError::ExpiredContext { .. }) => {
             ("CERT_HAS_EXPIRED", "certificate has expired".to_owned())
         }
-        Tls::NoCertificatesPresented => ("ERR_SSL_PEER_DID_NOT_RETURN_A_CERTIFICATE", "peer did not return a certificate".to_owned()),
+        Tls::NoCertificatesPresented => {
+            ("ERR_SSL_PEER_DID_NOT_RETURN_A_CERTIFICATE", "peer did not return a certificate".to_owned())
+        }
         other => ("ERR_SSL_HANDSHAKE_FAILURE", other.to_string()),
     }
 }
@@ -175,9 +183,13 @@ impl ServerCertVerifier for TrustedOrWebPki {
 /// verification off; offering `alpn`.
 pub(crate) fn client(context: Option<&SecureContext>, alpn: &[&[u8]]) -> Result<TlsConnector, SetupError> {
     let provider = crypto();
-    let builder = ClientConfig::builder_with_provider(provider.clone()).with_safe_default_protocol_versions().map_err(failure)?;
+    let builder =
+        ClientConfig::builder_with_provider(provider.clone()).with_safe_default_protocol_versions().map_err(failure)?;
     let mut config = if context.and_then(|context| context.reject_unauthorized) == Some(false) {
-        builder.dangerous().with_custom_certificate_verifier(Arc::new(AcceptAnyCertificate(provider))).with_no_client_auth()
+        builder
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(AcceptAnyCertificate(provider)))
+            .with_no_client_auth()
     } else {
         let verifier = trust(context.map(|context| context.ca.as_slice()).unwrap_or_default(), provider)?;
         builder.dangerous().with_custom_certificate_verifier(Arc::new(verifier)).with_no_client_auth()

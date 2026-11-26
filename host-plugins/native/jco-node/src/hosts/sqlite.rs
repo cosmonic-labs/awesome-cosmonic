@@ -72,7 +72,11 @@ fn sqlite_error(db: *mut ffi::sqlite3, fallback: c_int) -> Error {
 }
 
 fn too_large(value: i64) -> Error {
-    coded("RangeError", "ERR_OUT_OF_RANGE", format!("Value is too large to be represented as a JavaScript number: {value}"))
+    coded(
+        "RangeError",
+        "ERR_OUT_OF_RANGE",
+        format!("Value is too large to be represented as a JavaScript number: {value}"),
+    )
 }
 
 fn text(pointer: *const c_char) -> Option<String> {
@@ -81,9 +85,8 @@ fn text(pointer: *const c_char) -> Option<String> {
 }
 
 fn c_string(value: &str) -> Result<CString, Error> {
-    CString::new(value).map_err(|_| {
-        coded("TypeError", "ERR_INVALID_ARG_VALUE", "The argument must not contain null bytes")
-    })
+    CString::new(value)
+        .map_err(|_| coded("TypeError", "ERR_INVALID_ARG_VALUE", "The argument must not contain null bytes"))
 }
 
 // ---- Connection state -------------------------------------------------------------------------
@@ -101,7 +104,9 @@ impl Options {
         Self {
             read_big_ints: overrides.read_big_ints.unwrap_or(self.read_big_ints),
             return_arrays: overrides.return_arrays.unwrap_or(self.return_arrays),
-            allow_bare_named_parameters: overrides.allow_bare_named_parameters.unwrap_or(self.allow_bare_named_parameters),
+            allow_bare_named_parameters: overrides
+                .allow_bare_named_parameters
+                .unwrap_or(self.allow_bare_named_parameters),
             allow_unknown_named_parameters: overrides
                 .allow_unknown_named_parameters
                 .unwrap_or(self.allow_unknown_named_parameters),
@@ -151,7 +156,11 @@ impl Connection {
             flags |= ffi::SQLITE_OPEN_URI;
         }
         let path = CString::new(self.target.0.clone()).map_err(|_| {
-            coded("TypeError", "ERR_INVALID_ARG_TYPE", "The \"path\" argument must be a string, Uint8Array, or URL without null bytes.")
+            coded(
+                "TypeError",
+                "ERR_INVALID_ARG_TYPE",
+                "The \"path\" argument must be a string, Uint8Array, or URL without null bytes.",
+            )
         })?;
         let mut db = ptr::null_mut();
         // SAFETY: valid path and out-pointer.
@@ -260,7 +269,12 @@ fn limit_id(name: LimitName) -> c_int {
 
 // ---- Statements -------------------------------------------------------------------------------
 
-fn bind_value(db: *mut ffi::sqlite3, statement: *mut ffi::sqlite3_stmt, index: c_int, value: &Value) -> Result<(), Error> {
+fn bind_value(
+    db: *mut ffi::sqlite3,
+    statement: *mut ffi::sqlite3_stmt,
+    index: c_int,
+    value: &Value,
+) -> Result<(), Error> {
     // SAFETY: a live statement; text and blobs are copied by SQLite (SQLITE_TRANSIENT).
     let status = unsafe {
         match value {
@@ -275,9 +289,13 @@ fn bind_value(db: *mut ffi::sqlite3, statement: *mut ffi::sqlite3_stmt, index: c
                 ffi::SQLITE_TRANSIENT(),
                 ffi::SQLITE_UTF8 as u8,
             ),
-            Value::Blob(bytes) => {
-                ffi::sqlite3_bind_blob64(statement, index, bytes.as_ptr().cast(), bytes.len() as u64, ffi::SQLITE_TRANSIENT())
-            }
+            Value::Blob(bytes) => ffi::sqlite3_bind_blob64(
+                statement,
+                index,
+                bytes.as_ptr().cast(),
+                bytes.len() as u64,
+                ffi::SQLITE_TRANSIENT(),
+            ),
         }
     };
     if status != ffi::SQLITE_OK {
@@ -287,7 +305,12 @@ fn bind_value(db: *mut ffi::sqlite3, statement: *mut ffi::sqlite3_stmt, index: c
 }
 
 /// Bind as Node's `StatementSync::BindParams` does.
-fn bind(db: *mut ffi::sqlite3, statement: *mut ffi::sqlite3_stmt, options: Options, bindings: &Bindings) -> Result<(), Error> {
+fn bind(
+    db: *mut ffi::sqlite3,
+    statement: *mut ffi::sqlite3_stmt,
+    options: Options,
+    bindings: &Bindings,
+) -> Result<(), Error> {
     // SAFETY: a live statement.
     unsafe { ffi::sqlite3_clear_bindings(statement) };
     // SAFETY: a live statement.
@@ -368,7 +391,11 @@ fn column_value(statement: *mut ffi::sqlite3_stmt, index: c_int, options: Option
             ffi::SQLITE_BLOB => {
                 let data = ffi::sqlite3_column_blob(statement, index);
                 let length = ffi::sqlite3_column_bytes(statement, index) as usize;
-                Value::Blob(if data.is_null() { Vec::new() } else { std::slice::from_raw_parts(data.cast::<u8>(), length).to_vec() })
+                Value::Blob(if data.is_null() {
+                    Vec::new()
+                } else {
+                    std::slice::from_raw_parts(data.cast::<u8>(), length).to_vec()
+                })
             }
             _ => Value::Null,
         })
@@ -379,7 +406,10 @@ fn read_row(statement: *mut ffi::sqlite3_stmt, options: Options) -> Result<Row, 
     // SAFETY: a live statement.
     let count = unsafe { ffi::sqlite3_column_count(statement) };
     if options.return_arrays {
-        return (0..count).map(|index| column_value(statement, index, options)).collect::<Result<_, _>>().map(Row::Array);
+        return (0..count)
+            .map(|index| column_value(statement, index, options))
+            .collect::<Result<_, _>>()
+            .map(Row::Array);
     }
     (0..count)
         .map(|index| {
@@ -402,7 +432,12 @@ fn step(statement: *mut ffi::sqlite3_stmt) -> c_int {
     unsafe { ffi::sqlite3_step(statement) }
 }
 
-fn prepared(connection: &Connection, id: u64, options: Options, bindings: &Bindings) -> Result<(*mut ffi::sqlite3, *mut ffi::sqlite3_stmt), Error> {
+fn prepared(
+    connection: &Connection,
+    id: u64,
+    options: Options,
+    bindings: &Bindings,
+) -> Result<(*mut ffi::sqlite3, *mut ffi::sqlite3_stmt), Error> {
     let statement = connection.statement(id)?;
     let db = connection.db;
     reset(db, statement)?;
@@ -569,7 +604,12 @@ impl Host for NodeView<'_> {
         Ok(Ok(self.table.push(SqliteDatabase { shared: Arc::new(Mutex::new(connection)) })?))
     }
 
-    async fn backup(&mut self, source: Resource<SqliteDatabase>, path: Path, options: BackupOptions) -> SqliteResult<f64> {
+    async fn backup(
+        &mut self,
+        source: Resource<SqliteDatabase>,
+        path: Path,
+        options: BackupOptions,
+    ) -> SqliteResult<f64> {
         let shared = self.table.get(&source)?.shared.clone();
         let connection = lock(&shared);
         let source_db = match connection.db() {
@@ -602,7 +642,8 @@ impl Host for NodeView<'_> {
                 return Err(error);
             }
             // SAFETY: both connections are live.
-            let backup = unsafe { ffi::sqlite3_backup_init(destination, target_name.as_ptr(), source_db, source_name.as_ptr()) };
+            let backup =
+                unsafe { ffi::sqlite3_backup_init(destination, target_name.as_ptr(), source_db, source_name.as_ptr()) };
             if backup.is_null() {
                 let error = sqlite_error(destination, ffi::SQLITE_ERROR);
                 close(destination);
@@ -619,7 +660,8 @@ impl Host for NodeView<'_> {
             };
             // SAFETY: finished once.
             unsafe { ffi::sqlite3_backup_finish(backup) };
-            let outcome = if status == ffi::SQLITE_DONE { Ok(f64::from(pages)) } else { Err(sqlite_error(destination, status)) };
+            let outcome =
+                if status == ffi::SQLITE_DONE { Ok(f64::from(pages)) } else { Err(sqlite_error(destination, status)) };
             close(destination);
             outcome
         })();
@@ -684,7 +726,11 @@ impl HostDatabase for NodeView<'_> {
         })
     }
 
-    async fn location(&mut self, self_: Resource<SqliteDatabase>, db_name: Option<String>) -> SqliteResult<Option<String>> {
+    async fn location(
+        &mut self,
+        self_: Resource<SqliteDatabase>,
+        db_name: Option<String>,
+    ) -> SqliteResult<Option<String>> {
         let connection = lock(&self.table.get(&self_)?.shared);
         let db = match connection.db() {
             Ok(db) => db,
@@ -748,7 +794,12 @@ impl HostDatabase for NodeView<'_> {
         Ok(Ok(bytes))
     }
 
-    async fn deserialize(&mut self, self_: Resource<SqliteDatabase>, bytes: Vec<u8>, db_name: Option<String>) -> SqliteResult<()> {
+    async fn deserialize(
+        &mut self,
+        self_: Resource<SqliteDatabase>,
+        bytes: Vec<u8>,
+        db_name: Option<String>,
+    ) -> SqliteResult<()> {
         let connection = lock(&self.table.get(&self_)?.shared);
         let db = match connection.db() {
             Ok(db) => db,
@@ -777,7 +828,11 @@ impl HostDatabase for NodeView<'_> {
         Ok(if status == ffi::SQLITE_OK { Ok(()) } else { Err(sqlite_error(db, status)) })
     }
 
-    async fn create_session(&mut self, self_: Resource<SqliteDatabase>, options: SessionOptions) -> SqliteResult<Resource<SqliteSession>> {
+    async fn create_session(
+        &mut self,
+        self_: Resource<SqliteDatabase>,
+        options: SessionOptions,
+    ) -> SqliteResult<Resource<SqliteSession>> {
         let shared = self.table.get(&self_)?.shared.clone();
         let created = {
             let mut connection = lock(&shared);
@@ -837,7 +892,11 @@ impl HostDatabase for NodeView<'_> {
         })
     }
 
-    async fn create_tag_store(&mut self, self_: Resource<SqliteDatabase>, capacity: f64) -> SqliteResult<Resource<SqliteTagStore>> {
+    async fn create_tag_store(
+        &mut self,
+        self_: Resource<SqliteDatabase>,
+        capacity: f64,
+    ) -> SqliteResult<Resource<SqliteTagStore>> {
         let shared = self.table.get(&self_)?.shared.clone();
         if let Err(error) = lock(&shared).db() {
             return Ok(Err(error));
@@ -852,11 +911,18 @@ impl HostDatabase for NodeView<'_> {
             Err(error) => return Ok(Err(error)),
         };
         if allow && !connection.allow_extension {
-            return Ok(Err(invalid_state("Cannot enable extension loading because it was disabled at database construction.")));
+            return Ok(Err(invalid_state(
+                "Cannot enable extension loading because it was disabled at database construction.",
+            )));
         }
         // SAFETY: a live connection and a boolean option.
         unsafe {
-            ffi::sqlite3_db_config(db, ffi::SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, c_int::from(allow), ptr::null_mut::<c_int>())
+            ffi::sqlite3_db_config(
+                db,
+                ffi::SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION,
+                c_int::from(allow),
+                ptr::null_mut::<c_int>(),
+            )
         };
         connection.load_extension_enabled = allow;
         Ok(Ok(()))
@@ -869,11 +935,18 @@ impl HostDatabase for NodeView<'_> {
             Err(error) => return Ok(Err(error)),
         };
         // SAFETY: a live connection and a boolean option.
-        unsafe { ffi::sqlite3_db_config(db, ffi::SQLITE_DBCONFIG_DEFENSIVE, c_int::from(active), ptr::null_mut::<c_int>()) };
+        unsafe {
+            ffi::sqlite3_db_config(db, ffi::SQLITE_DBCONFIG_DEFENSIVE, c_int::from(active), ptr::null_mut::<c_int>())
+        };
         Ok(Ok(()))
     }
 
-    async fn load_extension(&mut self, self_: Resource<SqliteDatabase>, path: String, entry_point: Option<String>) -> SqliteResult<()> {
+    async fn load_extension(
+        &mut self,
+        self_: Resource<SqliteDatabase>,
+        path: String,
+        entry_point: Option<String>,
+    ) -> SqliteResult<()> {
         let connection = lock(&self.table.get(&self_)?.shared);
         let db = match connection.db() {
             Ok(db) => db,
@@ -888,7 +961,12 @@ impl HostDatabase for NodeView<'_> {
             let mut message = ptr::null_mut();
             // SAFETY: a live connection and NUL-terminated strings; the message is freed below.
             let status = unsafe {
-                ffi::sqlite3_load_extension(db, path.as_ptr(), entry.as_ref().map_or(ptr::null(), |entry| entry.as_ptr()), &mut message)
+                ffi::sqlite3_load_extension(
+                    db,
+                    path.as_ptr(),
+                    entry.as_ref().map_or(ptr::null(), |entry| entry.as_ptr()),
+                    &mut message,
+                )
             };
             if status == ffi::SQLITE_OK {
                 return Ok(());
@@ -926,7 +1004,11 @@ impl HostStatement for NodeView<'_> {
         Ok(run(&lock(&statement.shared), statement.id, statement.options, &parameters))
     }
 
-    async fn iterate(&mut self, self_: Resource<SqliteStatement>, parameters: Bindings) -> SqliteResult<Resource<SqliteCursor>> {
+    async fn iterate(
+        &mut self,
+        self_: Resource<SqliteStatement>,
+        parameters: Bindings,
+    ) -> SqliteResult<Resource<SqliteCursor>> {
         let statement = self.table.get(&self_)?;
         let (shared, id, options) = (statement.shared.clone(), statement.id, statement.options);
         if let Err(error) = prepared(&lock(&shared), id, options, &parameters) {
@@ -995,7 +1077,11 @@ impl HostStatement for NodeView<'_> {
         Ok(Ok(()))
     }
 
-    async fn set_allow_bare_named_parameters(&mut self, self_: Resource<SqliteStatement>, enabled: bool) -> SqliteResult<()> {
+    async fn set_allow_bare_named_parameters(
+        &mut self,
+        self_: Resource<SqliteStatement>,
+        enabled: bool,
+    ) -> SqliteResult<()> {
         let statement = self.table.get_mut(&self_)?;
         if let Err(error) = lock(&statement.shared).statement(statement.id) {
             return Ok(Err(error));
@@ -1004,7 +1090,11 @@ impl HostStatement for NodeView<'_> {
         Ok(Ok(()))
     }
 
-    async fn set_allow_unknown_named_parameters(&mut self, self_: Resource<SqliteStatement>, enabled: bool) -> SqliteResult<()> {
+    async fn set_allow_unknown_named_parameters(
+        &mut self,
+        self_: Resource<SqliteStatement>,
+        enabled: bool,
+    ) -> SqliteResult<()> {
         let statement = self.table.get_mut(&self_)?;
         if let Err(error) = lock(&statement.shared).statement(statement.id) {
             return Ok(Err(error));
@@ -1126,7 +1216,12 @@ fn session_bytes(connection: &Connection, id: u64, patchset: bool) -> Result<Vec
 }
 
 impl HostTagStore for NodeView<'_> {
-    async fn all(&mut self, self_: Resource<SqliteTagStore>, parts: Vec<String>, parameters: Vec<Value>) -> SqliteResult<Vec<Row>> {
+    async fn all(
+        &mut self,
+        self_: Resource<SqliteTagStore>,
+        parts: Vec<String>,
+        parameters: Vec<Value>,
+    ) -> SqliteResult<Vec<Row>> {
         let store = self.table.get_mut(&self_)?;
         let id = match store.statement(&parts) {
             Ok(id) => id,
@@ -1137,7 +1232,12 @@ impl HostTagStore for NodeView<'_> {
         Ok(all(&connection, id, options, &positional(parameters)))
     }
 
-    async fn get(&mut self, self_: Resource<SqliteTagStore>, parts: Vec<String>, parameters: Vec<Value>) -> SqliteResult<Option<Row>> {
+    async fn get(
+        &mut self,
+        self_: Resource<SqliteTagStore>,
+        parts: Vec<String>,
+        parameters: Vec<Value>,
+    ) -> SqliteResult<Option<Row>> {
         let store = self.table.get_mut(&self_)?;
         let id = match store.statement(&parts) {
             Ok(id) => id,
@@ -1148,7 +1248,12 @@ impl HostTagStore for NodeView<'_> {
         Ok(get(&connection, id, options, &positional(parameters)))
     }
 
-    async fn run(&mut self, self_: Resource<SqliteTagStore>, parts: Vec<String>, parameters: Vec<Value>) -> SqliteResult<Changes> {
+    async fn run(
+        &mut self,
+        self_: Resource<SqliteTagStore>,
+        parts: Vec<String>,
+        parameters: Vec<Value>,
+    ) -> SqliteResult<Changes> {
         let store = self.table.get_mut(&self_)?;
         let id = match store.statement(&parts) {
             Ok(id) => id,
@@ -1249,21 +1354,35 @@ mod tests {
             &connection,
             insert,
             options,
-            &Bindings { named: Some(vec![("id".into(), Value::Number(1.0))]), positional: vec![Value::Text("hello".into())] },
+            &Bindings {
+                named: Some(vec![("id".into(), Value::Number(1.0))]),
+                positional: vec![Value::Text("hello".into())],
+            },
         )
         .unwrap();
         assert!(matches!(changes.last_insert_rowid, Value::Number(n) if n == 1.0));
-        let error = run(&connection, insert, options, &Bindings { named: Some(vec![("nope".into(), Value::Null)]), positional: vec![] })
-            .unwrap_err();
+        let error = run(
+            &connection,
+            insert,
+            options,
+            &Bindings { named: Some(vec![("nope".into(), Value::Null)]), positional: vec![] },
+        )
+        .unwrap_err();
         assert_eq!(error.message, "Unknown named parameter 'nope'");
         let duplicate = run(
             &connection,
             insert,
             options,
-            &Bindings { named: Some(vec![("id".into(), Value::Number(1.0))]), positional: vec![Value::Text("again".into())] },
+            &Bindings {
+                named: Some(vec![("id".into(), Value::Number(1.0))]),
+                positional: vec![Value::Text("again".into())],
+            },
         )
         .unwrap_err();
-        assert_eq!((duplicate.code.as_deref(), duplicate.errcode, duplicate.errstr.as_deref()), (Some("ERR_SQLITE_ERROR"), Some(1555), Some("constraint failed")));
+        assert_eq!(
+            (duplicate.code.as_deref(), duplicate.errcode, duplicate.errstr.as_deref()),
+            (Some("ERR_SQLITE_ERROR"), Some(1555), Some("constraint failed"))
+        );
         connection.close().unwrap();
         assert_eq!(all(&connection, insert, options, &positional(vec![])).unwrap_err().message, "database is not open");
     }

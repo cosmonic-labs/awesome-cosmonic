@@ -34,7 +34,15 @@ fn name(name: &X509Name<'_>) -> Value {
 fn time(time: x509_parser::time::ASN1Time) -> String {
     let time = time.to_datetime();
     let month = time.month().to_string();
-    format!("{} {:>2} {:02}:{:02}:{:02} {} GMT", &month[..3], time.day(), time.hour(), time.minute(), time.second(), time.year())
+    format!(
+        "{} {:>2} {:02}:{:02}:{:02} {} GMT",
+        &month[..3],
+        time.day(),
+        time.hour(),
+        time.minute(),
+        time.second(),
+        time.year()
+    )
 }
 
 /// OpenSSL's rendering of an IP address in a subject alternative name.
@@ -42,7 +50,11 @@ fn ip(bytes: &[u8]) -> Option<String> {
     match bytes.len() {
         4 => Some(IpAddr::from(<[u8; 4]>::try_from(bytes).ok()?).to_string()),
         16 => Some(
-            bytes.chunks(2).map(|pair| format!("{:X}", u16::from_be_bytes([pair[0], pair[1]]))).collect::<Vec<_>>().join(":"),
+            bytes
+                .chunks(2)
+                .map(|pair| format!("{:X}", u16::from_be_bytes([pair[0], pair[1]])))
+                .collect::<Vec<_>>()
+                .join(":"),
         ),
         _ => None,
     }
@@ -55,10 +67,8 @@ struct Parsed {
 
 fn parse(der: &[u8]) -> Option<Parsed> {
     let (_, certificate) = X509Certificate::from_der(der).ok()?;
-    let mut entries = vec![
-        ("subject".to_owned(), name(certificate.subject())),
-        ("issuer".to_owned(), name(certificate.issuer())),
-    ];
+    let mut entries =
+        vec![("subject".to_owned(), name(certificate.subject())), ("issuer".to_owned(), name(certificate.issuer()))];
     if let Ok(Some(names)) = certificate.subject_alternative_name() {
         let names: Vec<String> = names
             .value
@@ -175,10 +185,10 @@ pub(crate) fn check_identity(hostname: &str, certificate: &Value) -> Value {
 pub(crate) fn pem(der: &[u8]) -> String {
     use base64::Engine as _;
     let body = base64::engine::general_purpose::STANDARD.encode(der);
-    let lines: Vec<&str> = body.as_bytes().chunks(64).map(|line| std::str::from_utf8(line).unwrap_or_default()).collect();
+    let lines: Vec<&str> =
+        body.as_bytes().chunks(64).map(|line| std::str::from_utf8(line).unwrap_or_default()).collect();
     format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----", lines.join("\n"))
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -198,7 +208,9 @@ mod tests {
         assert_eq!(mismatch.get("code"), Some(&Value::Text("ERR_TLS_CERT_ALTNAME_INVALID".into())));
         assert_eq!(
             mismatch.get("message").and_then(Value::text),
-            Some("Hostname/IP does not match certificate's altnames: Host: wrong.example. is not in the cert's altnames: DNS:localhost")
+            Some(
+                "Hostname/IP does not match certificate's altnames: Host: wrong.example. is not in the cert's altnames: DNS:localhost"
+            )
         );
         // A wildcard covers one label, and not a two-label pattern.
         assert_ne!(check_identity("a.b.example.com", &certificate("DNS:*.example.com")), Value::Undefined);

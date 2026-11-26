@@ -118,9 +118,7 @@ impl Host for NodeView<'_> {
         let (cwd, environment) = {
             let process = self.node.process();
             let cwd = match &options.cwd {
-                Some(cwd) if options.cwd_is_url => {
-                    std::path::PathBuf::from(cwd.strip_prefix("file://").unwrap_or(cwd))
-                }
+                Some(cwd) if options.cwd_is_url => std::path::PathBuf::from(cwd.strip_prefix("file://").unwrap_or(cwd)),
                 Some(cwd) => process.cwd.join(cwd),
                 None => process.cwd.clone(),
             };

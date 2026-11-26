@@ -124,7 +124,8 @@ fn dl_error() -> String {
 }
 
 fn lookup(handle: usize, name: &str) -> Result<usize, Error> {
-    let symbol = CString::new(name).map_err(|_| failed("ERR_FFI_CALL_FAILED", format!("dlsym failed: invalid symbol name {name:?}")))?;
+    let symbol = CString::new(name)
+        .map_err(|_| failed("ERR_FFI_CALL_FAILED", format!("dlsym failed: invalid symbol name {name:?}")))?;
     // SAFETY: clears any stale error so a null result below can be told apart.
     unsafe { libc::dlerror() };
     // SAFETY: `handle` is a live `dlopen` handle and `symbol` is NUL-terminated.
@@ -205,8 +206,10 @@ fn from_integer(kind: Kind, raw: i64) -> Value {
 mod native {
     /// Every call, as the C convention lays it out: the integer-class arguments in their
     /// registers, the floating-point ones in theirs.
-    type Integer = unsafe extern "C" fn(i64, i64, i64, i64, i64, i64, i64, i64, f64, f64, f64, f64, f64, f64, f64, f64) -> i64;
-    type Float = unsafe extern "C" fn(i64, i64, i64, i64, i64, i64, i64, i64, f64, f64, f64, f64, f64, f64, f64, f64) -> f64;
+    type Integer =
+        unsafe extern "C" fn(i64, i64, i64, i64, i64, i64, i64, i64, f64, f64, f64, f64, f64, f64, f64, f64) -> i64;
+    type Float =
+        unsafe extern "C" fn(i64, i64, i64, i64, i64, i64, i64, i64, f64, f64, f64, f64, f64, f64, f64, f64) -> f64;
 
     pub(super) const AVAILABLE: bool = true;
 
@@ -417,13 +420,17 @@ impl Host for NodeView<'_> {
         if let Err(error) = self.ffi_allowed() {
             return Ok(Err(error));
         }
-        let path = match path.map(|path| CString::new(self.node.resolve(&path).to_string_lossy().into_owned())).transpose() {
-            Ok(path) => path,
-            Err(_) => return Ok(Err(failed("ERR_FFI_CALL_FAILED", "dlopen failed: invalid path"))),
-        };
+        let path =
+            match path.map(|path| CString::new(self.node.resolve(&path).to_string_lossy().into_owned())).transpose() {
+                Ok(path) => path,
+                Err(_) => return Ok(Err(failed("ERR_FFI_CALL_FAILED", "dlopen failed: invalid path"))),
+            };
         // SAFETY: `path` is null (the process image) or a NUL-terminated path.
         let handle = unsafe {
-            libc::dlopen(path.as_ref().map_or(std::ptr::null(), |path| path.as_ptr()), libc::RTLD_NOW | libc::RTLD_LOCAL)
+            libc::dlopen(
+                path.as_ref().map_or(std::ptr::null(), |path| path.as_ptr()),
+                libc::RTLD_NOW | libc::RTLD_LOCAL,
+            )
         };
         if handle.is_null() {
             return Ok(Err(failed("ERR_FFI_CALL_FAILED", format!("dlopen failed: {}", dl_error()))));
@@ -593,7 +600,9 @@ mod tests {
         assert!(matches!(invoke(&strlen, &[Value::Text("hello".into())]).unwrap(), Value::Uint64(5)));
         // Mixed classes: ldexp(double, int).
         let ldexp = define("ldexp", &["double", "int32"], "double");
-        assert!(matches!(invoke(&ldexp, &[Value::Float64(1.5), Value::Int32(3)]).unwrap(), Value::Float64(v) if v == 12.0));
+        assert!(
+            matches!(invoke(&ldexp, &[Value::Float64(1.5), Value::Int32(3)]).unwrap(), Value::Float64(v) if v == 12.0)
+        );
     }
 
     #[test]

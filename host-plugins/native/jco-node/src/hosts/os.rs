@@ -61,8 +61,8 @@ macro_rules! signals {
 /// `os.constants.signals`, in the order Node lists them.
 pub(crate) fn signals() -> Vec<ConstantEntry> {
     let mut list = signals![
-        SIGHUP, SIGINT, SIGQUIT, SIGILL, SIGTRAP, SIGABRT, SIGIOT, SIGBUS, SIGFPE, SIGKILL, SIGUSR1, SIGSEGV,
-        SIGUSR2, SIGPIPE, SIGALRM, SIGTERM, SIGCHLD,
+        SIGHUP, SIGINT, SIGQUIT, SIGILL, SIGTRAP, SIGABRT, SIGIOT, SIGBUS, SIGFPE, SIGKILL, SIGUSR1, SIGSEGV, SIGUSR2,
+        SIGPIPE, SIGALRM, SIGTERM, SIGCHLD,
     ];
     #[cfg(target_os = "linux")]
     list.extend(signals![SIGSTKFLT]);
@@ -155,9 +155,7 @@ pub(crate) fn passwd() -> Result<Passwd, UvError> {
         let mut found: *mut libc::passwd = std::ptr::null_mut();
         // SAFETY: every pointer is to live storage of the stated size, and the strings
         // `entry` ends up pointing at live in `buffer`, which outlives their use below.
-        let status = unsafe {
-            libc::getpwuid_r(uid, &mut entry, buffer.as_mut_ptr().cast(), buffer.len(), &mut found)
-        };
+        let status = unsafe { libc::getpwuid_r(uid, &mut entry, buffer.as_mut_ptr().cast(), buffer.len(), &mut found) };
         if status == libc::ERANGE && buffer.len() < 1 << 20 {
             buffer.resize(buffer.len() * 2, 0);
             continue;

@@ -276,9 +276,8 @@ fn set_times(path: &StdPath, atime: f64, mtime: f64, follow: bool) -> io::Result
 fn chown(path: &StdPath, uid: u32, gid: u32, follow: bool) -> io::Result<()> {
     let path = c_path(path)?;
     // SAFETY: `path` is a valid NUL-terminated string.
-    let status = unsafe {
-        if follow { libc::chown(path.as_ptr(), uid, gid) } else { libc::lchown(path.as_ptr(), uid, gid) }
-    };
+    let status =
+        unsafe { if follow { libc::chown(path.as_ptr(), uid, gid) } else { libc::lchown(path.as_ptr(), uid, gid) } };
     if status != 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
 
@@ -431,9 +430,9 @@ fn glob_matches(pattern: &str, path: &str) -> bool {
             }),
         }
     }
-    expand_braces(pattern).iter().any(|pattern| {
-        walk(&pattern.split('/').collect::<Vec<_>>(), &path.split('/').collect::<Vec<_>>())
-    })
+    expand_braces(pattern)
+        .iter()
+        .any(|pattern| walk(&pattern.split('/').collect::<Vec<_>>(), &path.split('/').collect::<Vec<_>>()))
 }
 
 fn copy_recursive(source: &StdPath, destination: &StdPath, options: &CopyOptions) -> io::Result<()> {
@@ -612,12 +611,9 @@ impl Host for NodeView<'_> {
         attempt!({
             let source = resolve(&self.node, &source);
             let destination = resolve(&self.node, &destination);
-            let metadata = if options.dereference {
-                fs::metadata(&source.host)
-            } else {
-                fs::symlink_metadata(&source.host)
-            }
-            .map_err(|error| io_error(&error, "cp", Some(&source.shown), None))?;
+            let metadata =
+                if options.dereference { fs::metadata(&source.host) } else { fs::symlink_metadata(&source.host) }
+                    .map_err(|error| io_error(&error, "cp", Some(&source.shown), None))?;
             if fs::canonicalize(&source.host).ok() == fs::canonicalize(&destination.host).ok()
                 && fs::symlink_metadata(&destination.host).is_ok()
             {
@@ -652,7 +648,8 @@ impl Host for NodeView<'_> {
                 ));
             }
             if let Some(parent) = destination.host.parent() {
-                fs::create_dir_all(parent).map_err(|error| io_error(&error, "mkdir", Some(&destination.shown), None))?;
+                fs::create_dir_all(parent)
+                    .map_err(|error| io_error(&error, "mkdir", Some(&destination.shown), None))?;
             }
             copy_recursive(&source.host, &destination.host, &options)
                 .map_err(|error| io_error(&error, "cp", Some(&source.shown), Some(&destination.shown)))
@@ -733,7 +730,8 @@ impl Host for NodeView<'_> {
                     Some(rest) => (PathBuf::from("/"), rest.to_owned()),
                     None => (base.clone(), pattern.clone()),
                 };
-                let segments: Vec<&str> = pattern.split('/').filter(|segment| !segment.is_empty() && *segment != ".").collect();
+                let segments: Vec<&str> =
+                    pattern.split('/').filter(|segment| !segment.is_empty() && *segment != ".").collect();
                 let mut matches = Vec::new();
                 glob_walk(&root, "", &segments, &mut matches);
                 for path in matches {
@@ -863,13 +861,9 @@ impl Host for NodeView<'_> {
             let path = resolve(&self.node, &path);
             let flags = flags_of(&flags)?;
             let mode = parse_mode(&mode)?;
-            let file =
-                open_host(&path.host, flags, mode).map_err(|error| io_error(&error, "open", Some(&path.shown), None))?;
-            Ok(self.node.descriptors().insert(OpenFile {
-                file,
-                path: path.shown,
-                append: flags & libc::O_APPEND != 0,
-            }))
+            let file = open_host(&path.host, flags, mode)
+                .map_err(|error| io_error(&error, "open", Some(&path.shown), None))?;
+            Ok(self.node.descriptors().insert(OpenFile { file, path: path.shown, append: flags & libc::O_APPEND != 0 }))
         })
     }
 
@@ -1039,7 +1033,8 @@ impl Host for NodeView<'_> {
             if unsafe { libc::statfs(name.as_ptr(), &mut info) } != 0 {
                 return Err(fail(&io::Error::last_os_error()));
             }
-            let numeric = |value: i128| if bigint { Numeric::Bigint(value as i64) } else { Numeric::Number(value as f64) };
+            let numeric =
+                |value: i128| if bigint { Numeric::Bigint(value as i64) } else { Numeric::Number(value as f64) };
             Ok(StatfsResult {
                 type_: numeric(info.f_type as i128),
                 bsize: numeric(info.f_bsize as i128),
@@ -1066,9 +1061,8 @@ impl Host for NodeView<'_> {
                 Path::FileUrl(_) => resolve(&self.node, &target).host.into_os_string(),
             };
             let path = resolve(&self.node, &path);
-            std::os::unix::fs::symlink(&target_text, &path.host).map_err(|error| {
-                io_error(&error, "symlink", Some(&target_text.to_string_lossy()), Some(&path.shown))
-            })
+            std::os::unix::fs::symlink(&target_text, &path.host)
+                .map_err(|error| io_error(&error, "symlink", Some(&target_text.to_string_lossy()), Some(&path.shown)))
         })
     }
 
@@ -1094,7 +1088,8 @@ impl Host for NodeView<'_> {
         granted!(self, "utimes");
         attempt!({
             let path = resolve(&self.node, &path);
-            set_times(&path.host, atime, mtime, true).map_err(|error| io_error(&error, "utime", Some(&path.shown), None))
+            set_times(&path.host, atime, mtime, true)
+                .map_err(|error| io_error(&error, "utime", Some(&path.shown), None))
         })
     }
 

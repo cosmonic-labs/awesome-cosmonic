@@ -93,10 +93,7 @@ fn init_failed() -> Error {
     let invalid = errno::from_errno(libc::EINVAL);
     Error {
         name: "SystemError".into(),
-        message: format!(
-            "TTY initialization failed: uv_tty_init returned {} ({})",
-            invalid.code, invalid.description
-        ),
+        message: format!("TTY initialization failed: uv_tty_init returned {} ({})", invalid.code, invalid.description),
         code: Some("ERR_TTY_INIT_FAILED".into()),
         errno: Some(Errno::Number(invalid.node_errno())),
         syscall: Some("uv_tty_init".into()),

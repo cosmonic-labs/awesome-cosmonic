@@ -277,7 +277,16 @@ impl ZlibCodec {
         // SAFETY: the stream is a zeroed, boxed `z_stream`, as the init functions expect.
         let status = unsafe {
             if mode.compresses() {
-                z::deflateInit2_(&mut *codec.stream, level, z::Z_DEFLATED, window_bits, mem_level, strategy, version, size)
+                z::deflateInit2_(
+                    &mut *codec.stream,
+                    level,
+                    z::Z_DEFLATED,
+                    window_bits,
+                    mem_level,
+                    strategy,
+                    version,
+                    size,
+                )
             } else {
                 z::inflateInit2_(&mut *codec.stream, window_bits, version, size)
             }
@@ -370,8 +379,7 @@ impl ZlibCodec {
                 }
                 self.err = z::inflate(stream, flush);
                 if self.mode != Mode::InflateRaw && self.err == z::Z_NEED_DICT && !self.dictionary.is_empty() {
-                    self.err =
-                        z::inflateSetDictionary(stream, self.dictionary.as_ptr(), self.dictionary.len() as u32);
+                    self.err = z::inflateSetDictionary(stream, self.dictionary.as_ptr(), self.dictionary.len() as u32);
                     if self.err == z::Z_OK {
                         self.err = z::inflate(stream, flush);
                     } else if self.err == z::Z_DATA_ERROR {
@@ -380,7 +388,10 @@ impl ZlibCodec {
                     }
                 }
                 // Another gzip member may follow; a zero byte after a member ends the input.
-                while stream.avail_in > 0 && self.mode == Mode::Gunzip && self.err == z::Z_STREAM_END && *stream.next_in != 0
+                while stream.avail_in > 0
+                    && self.mode == Mode::Gunzip
+                    && self.err == z::Z_STREAM_END
+                    && *stream.next_in != 0
                 {
                     self.err = z::inflateReset(stream);
                     if self.err == z::Z_OK {
@@ -606,8 +617,7 @@ impl ZstdCodec {
                     }
                 }
                 if !dictionary.is_empty() {
-                    let result =
-                        zstd::ZSTD_CCtx_loadDictionary(context, dictionary.as_ptr().cast(), dictionary.len());
+                    let result = zstd::ZSTD_CCtx_loadDictionary(context, dictionary.as_ptr().cast(), dictionary.len());
                     if zstd_failed(result) {
                         return Err(error("Error", "ERR_ZLIB_INITIALIZATION_FAILED", "Failed to load dictionary"));
                     }
@@ -623,8 +633,7 @@ impl ZstdCodec {
                     }
                 }
                 if !dictionary.is_empty() {
-                    let result =
-                        zstd::ZSTD_DCtx_loadDictionary(context, dictionary.as_ptr().cast(), dictionary.len());
+                    let result = zstd::ZSTD_DCtx_loadDictionary(context, dictionary.as_ptr().cast(), dictionary.len());
                     if zstd_failed(result) {
                         return Err(error("Error", "ERR_ZLIB_INITIALIZATION_FAILED", "Failed to load dictionary"));
                     }
@@ -723,8 +732,7 @@ fn open(algorithm: Algorithm, options: &Options) -> Result<(Codec, Settings), Er
             Ok((Codec::Brotli(BrotliCodec::open(encode, &params)?), settings))
         }
         Family::Zstd { compress } => {
-            let settings =
-                settings(options, (f64::from(ZSTD_CONTINUE), f64::from(ZSTD_END)), ZSTD_CONTINUE, ZSTD_END)?;
+            let settings = settings(options, (f64::from(ZSTD_CONTINUE), f64::from(ZSTD_END)), ZSTD_CONTINUE, ZSTD_END)?;
             let max = if compress { MAX_ZSTD_C_PARAM } else { MAX_ZSTD_D_PARAM };
             let params = parameters(options, max, "ERR_ZSTD_INVALID_PARAM", "zstd")?;
             let dictionary = options.dictionary.as_deref().unwrap_or_default();
@@ -901,8 +909,7 @@ impl Host for NodeView<'_> {
         // Compression is CPU-bound, so it runs off the async workers.
         Ok(tokio::task::spawn_blocking(move || {
             let (mut codec, settings) = open(algorithm, &options)?;
-            let (data, consumed) =
-                codec.process(&data, settings.finish, &settings, Some(settings.max_output))?;
+            let (data, consumed) = codec.process(&data, settings.finish, &settings, Some(settings.max_output))?;
             Ok(Output { data, bytes_written: consumed as f64 })
         })
         .await?)
@@ -976,19 +983,28 @@ mod tests {
     #[test]
     fn failures_read_like_node() {
         let corrupt = compress(Algorithm::Gunzip, b"invalid", &options()).unwrap_err();
-        assert_eq!((corrupt.code.as_deref(), corrupt.message.as_str()), (Some("Z_DATA_ERROR"), "incorrect header check"));
+        assert_eq!(
+            (corrupt.code.as_deref(), corrupt.message.as_str()),
+            (Some("Z_DATA_ERROR"), "incorrect header check")
+        );
         assert!(matches!(corrupt.errno, Some(Errno::Number(-3))));
 
         let packed = compress(Algorithm::Deflate, b"abc", &options()).unwrap();
         let truncated = compress(Algorithm::Inflate, &packed[..5], &options()).unwrap_err();
-        assert_eq!((truncated.code.as_deref(), truncated.message.as_str()), (Some("Z_BUF_ERROR"), "unexpected end of file"));
+        assert_eq!(
+            (truncated.code.as_deref(), truncated.message.as_str()),
+            (Some("Z_BUF_ERROR"), "unexpected end of file")
+        );
 
         let brotli = compress(Algorithm::Brotlidecompress, b"garbage", &options()).unwrap_err();
         assert_eq!(brotli.message, "Decompression failed");
         assert!(brotli.code.unwrap().starts_with("ERR__ERROR_FORMAT"));
 
         let zstd = compress(Algorithm::Zstddecompress, b"garbage", &options()).unwrap_err();
-        assert_eq!((zstd.code.as_deref(), zstd.message.as_str()), (Some("ZSTD_error_prefix_unknown"), "Unknown frame descriptor"));
+        assert_eq!(
+            (zstd.code.as_deref(), zstd.message.as_str()),
+            (Some("ZSTD_error_prefix_unknown"), "Unknown frame descriptor")
+        );
         assert!(matches!(zstd.errno, Some(Errno::Number(10))));
 
         let limited = Options { max_output_length: Some(5.0), ..options() };

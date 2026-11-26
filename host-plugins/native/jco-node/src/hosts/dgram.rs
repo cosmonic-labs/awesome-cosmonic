@@ -300,11 +300,9 @@ impl HostSocket for NodeView<'_> {
             let result = match address.parse::<IpAddr>() {
                 Ok(ip) => Ok(ip.to_string()),
                 Err(_) => match tokio::net::lookup_host((address.as_str(), 0)).await {
-                    Ok(found) => found
-                        .map(|found| found.ip())
-                        .find(|ip| ip.is_ipv6() == ipv6)
-                        .map(|ip| ip.to_string())
-                        .ok_or(()),
+                    Ok(found) => {
+                        found.map(|found| found.ip()).find(|ip| ip.is_ipv6() == ipv6).map(|ip| ip.to_string()).ok_or(())
+                    }
                     Err(_) => Err(()),
                 },
             };
@@ -337,7 +335,11 @@ impl HostSocket for NodeView<'_> {
                     SocketType::Udp6 => "::1".into(),
                 });
                 let Some(ip) = socket.parse(&address) else {
-                    return Ok(Err(uv_error(&io::Error::from_raw_os_error(libc::EINVAL), "send", Some((&address, port)))));
+                    return Ok(Err(uv_error(
+                        &io::Error::from_raw_os_error(libc::EINVAL),
+                        "send",
+                        Some((&address, port)),
+                    )));
                 };
                 Some(SocketAddr::new(ip, port))
             }
@@ -388,7 +390,9 @@ impl HostSocket for NodeView<'_> {
                 .ok_or_else(|| coded("Error", "ERR_SOCKET_DGRAM_NOT_CONNECTED", "Not connected")));
         }
         Ok(match &socket.socket {
-            Some(udp) if !socket.closed => udp.local_addr().map(address_info).map_err(|error| uv_error(&error, "getsockname", None)),
+            Some(udp) if !socket.closed => {
+                udp.local_addr().map(address_info).map_err(|error| uv_error(&error, "getsockname", None))
+            }
             _ => Err(uv_error(&io::Error::from_raw_os_error(libc::EBADF), "getsockname", None)),
         })
     }
@@ -494,7 +498,8 @@ impl HostSocket for NodeView<'_> {
             Err(error) => return Ok(Err(error)),
         };
         let einval = || io::Error::from_raw_os_error(libc::EINVAL);
-        let interface_v4 = || iface.as_deref().map_or(Ok(Ipv4Addr::UNSPECIFIED), |iface| iface.parse().map_err(|_| einval()));
+        let interface_v4 =
+            || iface.as_deref().map_or(Ok(Ipv4Addr::UNSPECIFIED), |iface| iface.parse().map_err(|_| einval()));
         let result = match group.parse::<IpAddr>() {
             Ok(IpAddr::V4(group)) => match action {
                 MembershipAction::Add => interface_v4().and_then(|iface| raw.join_multicast_v4(&group, &iface)),

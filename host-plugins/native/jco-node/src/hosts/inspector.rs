@@ -51,7 +51,12 @@ impl Host for NodeView<'_> {
         }))))
     }
 
-    async fn console_call(&mut self, _context: Option<String>, _method: String, _args_json: String) -> InspectorResult<()> {
+    async fn console_call(
+        &mut self,
+        _context: Option<String>,
+        _method: String,
+        _args_json: String,
+    ) -> InspectorResult<()> {
         // `inspector.console` only reaches an attached frontend; with none, Node drops the call.
         Ok(self.inspector_allowed())
     }

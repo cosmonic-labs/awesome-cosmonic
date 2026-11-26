@@ -53,7 +53,7 @@ mod http_guest {
     });
 }
 
-use http_guest::exports::jco::node::http_callbacks as http_callbacks;
+use http_guest::exports::jco::node::http_callbacks;
 
 mod dgram_guest {
     wash_runtime::wasmtime::component::bindgen!({
@@ -298,7 +298,12 @@ impl Pump {
                     self.tls = Some(Arc::new(tls_guest::TlsGuest::new(&mut *store, &self.instance)?));
                 }
                 let guest = self.tls.clone().expect("set above");
-                let event = tls_callbacks::Event { target: event.target, name: event.name, value: event.value, data: event.data };
+                let event = tls_callbacks::Event {
+                    target: event.target,
+                    name: event.name,
+                    value: event.value,
+                    data: event.data,
+                };
                 guest.jco_node_tls_callbacks().call_dispatch(&mut *store, &event).await?;
             }
         }
@@ -457,11 +462,7 @@ impl Pump {
             method: request.method,
             url: request.url,
             http_version: request.http_version,
-            headers: request
-                .headers
-                .into_iter()
-                .map(|(name, value)| http_callbacks::Header { name, value })
-                .collect(),
+            headers: request.headers.into_iter().map(|(name, value)| http_callbacks::Header { name, value }).collect(),
             body: request.body,
             remote_address: request.remote.map(|remote| remote.ip().to_string()),
             remote_port: request.remote.map(|remote| remote.port()),
