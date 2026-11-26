@@ -326,12 +326,12 @@ fn bind(
             for index in 1..=count {
                 let Some(full) = name_of(index) else { continue };
                 let stripped = full[1..].to_owned();
-                if let Some(existing) = bare.get(&stripped) {
-                    if existing != &full {
-                        return Err(invalid_state(&format!(
-                            "Cannot create bare named parameter '{stripped}' because of conflicting names '{existing}' and '{full}'."
-                        )));
-                    }
+                if let Some(existing) = bare.get(&stripped)
+                    && existing != &full
+                {
+                    return Err(invalid_state(&format!(
+                        "Cannot create bare named parameter '{stripped}' because of conflicting names '{existing}' and '{full}'."
+                    )));
                 }
                 bare.insert(stripped, full);
             }
@@ -340,12 +340,13 @@ fn bind(
             let c_key = c_string(key)?;
             // SAFETY: a live statement and a NUL-terminated name.
             let mut index = unsafe { ffi::sqlite3_bind_parameter_index(statement, c_key.as_ptr()) };
-            if index == 0 && options.allow_bare_named_parameters {
-                if let Some(full) = bare.get(key) {
-                    let c_full = c_string(full)?;
-                    // SAFETY: as above.
-                    index = unsafe { ffi::sqlite3_bind_parameter_index(statement, c_full.as_ptr()) };
-                }
+            if index == 0
+                && options.allow_bare_named_parameters
+                && let Some(full) = bare.get(key)
+            {
+                let c_full = c_string(full)?;
+                // SAFETY: as above.
+                index = unsafe { ffi::sqlite3_bind_parameter_index(statement, c_full.as_ptr()) };
             }
             if index == 0 {
                 if options.allow_unknown_named_parameters {
@@ -596,10 +597,8 @@ impl Host for NodeView<'_> {
             sessions: HashMap::new(),
             next: 0,
         };
-        if open {
-            if let Err(error) = connection.open() {
-                return Ok(Err(error));
-            }
+        if open && let Err(error) = connection.open() {
+            return Ok(Err(error));
         }
         Ok(Ok(self.table.push(SqliteDatabase { shared: Arc::new(Mutex::new(connection)) })?))
     }
@@ -822,7 +821,7 @@ impl HostDatabase for NodeView<'_> {
                 buffer,
                 bytes.len() as i64,
                 bytes.len() as i64,
-                (ffi::SQLITE_DESERIALIZE_FREEONCLOSE | ffi::SQLITE_DESERIALIZE_RESIZEABLE) as u32,
+                ffi::SQLITE_DESERIALIZE_FREEONCLOSE | ffi::SQLITE_DESERIALIZE_RESIZEABLE,
             )
         };
         Ok(if status == ffi::SQLITE_OK { Ok(()) } else { Err(sqlite_error(db, status)) })

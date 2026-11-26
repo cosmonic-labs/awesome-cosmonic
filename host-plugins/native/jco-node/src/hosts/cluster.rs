@@ -189,10 +189,10 @@ impl Cluster {
 
     /// Tell the primary this worker is up. A worker's embedder calls this once its instance is.
     pub fn announce_online(&self) {
-        if let Role::Worker { channel, .. } = &self.role {
-            if let Some(channel) = lock(channel).as_mut() {
-                let _ = write_line(channel, &json!({ "online": true }));
-            }
+        if let Role::Worker { channel, .. } = &self.role
+            && let Some(channel) = lock(channel).as_mut()
+        {
+            let _ = write_line(channel, &json!({ "online": true }));
         }
     }
 
@@ -208,10 +208,10 @@ impl Cluster {
     }
 
     fn close_worker_channel(&self) {
-        if let Role::Worker { id, channel } = &self.role {
-            if lock(channel).take().is_some() || !self.disconnected.load(Ordering::SeqCst) {
-                lock(&self.events).push_back(Event::Disconnect(*id));
-            }
+        if let Role::Worker { id, channel } = &self.role
+            && (lock(channel).take().is_some() || !self.disconnected.load(Ordering::SeqCst))
+        {
+            lock(&self.events).push_back(Event::Disconnect(*id));
         }
         self.disconnected.store(true, Ordering::SeqCst);
         self.closed.notify_waiters();

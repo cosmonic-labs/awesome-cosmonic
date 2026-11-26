@@ -1,6 +1,13 @@
 //! The host side of `jco:node@0.1.0`, the contract behind Jco's Node.js builtin support, as a
 //! native wasmCloud host plugin.
 
+// The interfaces' error types are the records WIT generates (a Node error's name, message, code,
+// errno, syscall, ...), returned to the guest as they are; boxing them would only add a
+// conversion at every host function.
+#![allow(clippy::result_large_err)]
+// Immediately called closures stand in for `try` blocks, so one cleanup follows every exit.
+#![allow(clippy::redundant_closure_call)]
+
 pub mod callbacks;
 pub mod errno;
 pub mod hosts;

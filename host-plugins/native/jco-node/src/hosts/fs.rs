@@ -438,10 +438,10 @@ fn glob_matches(pattern: &str, path: &str) -> bool {
 fn copy_recursive(source: &StdPath, destination: &StdPath, options: &CopyOptions) -> io::Result<()> {
     let metadata = if options.dereference { fs::metadata(source)? } else { fs::symlink_metadata(source)? };
     if metadata.is_dir() {
-        if let Err(error) = fs::create_dir(destination) {
-            if error.kind() != io::ErrorKind::AlreadyExists {
-                return Err(error);
-            }
+        if let Err(error) = fs::create_dir(destination)
+            && error.kind() != io::ErrorKind::AlreadyExists
+        {
+            return Err(error);
         }
         for name in read_names(source)? {
             copy_recursive(&source.join(&name), &destination.join(&name), options)?;
@@ -825,10 +825,10 @@ impl Host for NodeView<'_> {
             }
             let first = missing.last().cloned();
             for directory in missing.iter().rev() {
-                if let Err(error) = create(directory) {
-                    if error.kind() != io::ErrorKind::AlreadyExists {
-                        return Err(fail(&error));
-                    }
+                if let Err(error) = create(directory)
+                    && error.kind() != io::ErrorKind::AlreadyExists
+                {
+                    return Err(fail(&error));
                 }
             }
             Ok(first.map(|first| first.to_string_lossy().into_owned()))

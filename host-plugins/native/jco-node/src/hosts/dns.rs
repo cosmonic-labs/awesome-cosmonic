@@ -589,10 +589,10 @@ fn getaddrinfo(hostname: &str, family: Family, hints: u32) -> Result<Vec<IpAddr>
     while !at.is_null() {
         // SAFETY: `at` walks the list getaddrinfo returned.
         let entry = unsafe { &*at };
-        if let Some(ip) = sockaddr_ip(entry.ai_addr) {
-            if !addresses.contains(&ip) {
-                addresses.push(ip);
-            }
+        if let Some(ip) = sockaddr_ip(entry.ai_addr)
+            && !addresses.contains(&ip)
+        {
+            addresses.push(ip);
         }
         at = entry.ai_next;
     }

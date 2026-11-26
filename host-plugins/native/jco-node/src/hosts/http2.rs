@@ -325,10 +325,10 @@ async fn answer(
         return;
     }
     let _ = send_all(&mut stream, body, trailers.is_empty()).await;
-    if !trailers.is_empty() {
-        if let Ok(trailers) = header_map(&trailers) {
-            let _ = stream.send_trailers(trailers);
-        }
+    if !trailers.is_empty()
+        && let Ok(trailers) = header_map(&trailers)
+    {
+        let _ = stream.send_trailers(trailers);
     }
 }
 
@@ -799,10 +799,10 @@ impl HostClientStream for NodeView<'_> {
         }
         if !stream.ended {
             stream.ended = true;
-            if let Some(send) = stream.send.as_mut() {
-                if let Err(error) = send.send_data(Bytes::new(), true) {
-                    return Ok(Err(protocol(error)));
-                }
+            if let Some(send) = stream.send.as_mut()
+                && let Err(error) = send.send_data(Bytes::new(), true)
+            {
+                return Ok(Err(protocol(error)));
             }
         }
         let Some(response) = stream.response.take() else {

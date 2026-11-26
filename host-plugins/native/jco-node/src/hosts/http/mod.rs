@@ -537,10 +537,10 @@ async fn write_response<W: AsyncWrite + Unpin>(
     };
     // Anything the guest wrote straight to the socket goes first.
     while let Ok(write_) = guest_writes.try_recv() {
-        if let Write::Data(data) = write_ {
-            if write.write_all(&data).await.is_err() {
-                return false;
-            }
+        if let Write::Data(data) = write_
+            && write.write_all(&data).await.is_err()
+        {
+            return false;
         }
     }
     let mut headers = response.headers;

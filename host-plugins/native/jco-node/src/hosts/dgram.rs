@@ -386,7 +386,7 @@ impl HostSocket for NodeView<'_> {
         if remote {
             return Ok(socket
                 .remote
-                .map(|remote| address_info(remote))
+                .map(address_info)
                 .ok_or_else(|| coded("Error", "ERR_SOCKET_DGRAM_NOT_CONNECTED", "Not connected")));
         }
         Ok(match &socket.socket {

@@ -276,15 +276,9 @@ impl Default for ReportOptions {
 /// Descriptors below this are the standard streams, which the guest reaches through WASI.
 const FIRST_DESCRIPTOR: u32 = 3;
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Descriptors {
     open: HashMap<u32, OpenFile>,
-}
-
-impl Default for Descriptors {
-    fn default() -> Self {
-        Self { open: HashMap::new() }
-    }
 }
 
 impl Descriptors {

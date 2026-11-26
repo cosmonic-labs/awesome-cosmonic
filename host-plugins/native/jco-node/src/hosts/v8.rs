@@ -97,14 +97,29 @@ enum Node {
     Number(f64),
     BigInt(String),
     Date(f64),
-    Array { length: u32, entries: Vec<(String, usize)> },
-    Object { entries: Vec<(String, usize)> },
+    Array {
+        length: u32,
+        entries: Vec<(String, usize)>,
+    },
+    Object {
+        entries: Vec<(String, usize)>,
+    },
     Map(Vec<(usize, usize)>),
     Set(Vec<usize>),
     Buffer(Vec<u8>),
+    // Node's `Buffer`, as distinct from an `ArrayBuffer`.
+    #[allow(clippy::enum_variant_names)]
     NodeBuffer(Vec<u8>),
-    RegExp { source: String, flags: String },
-    View { name: String, buffer: usize, offset: usize, length: usize },
+    RegExp {
+        source: String,
+        flags: String,
+    },
+    View {
+        name: String,
+        buffer: usize,
+        offset: usize,
+        length: usize,
+    },
 }
 
 fn bad_graph() -> Error {
@@ -640,7 +655,7 @@ impl Reader {
             b'"' => bytes.iter().map(|byte| char::from(*byte)).collect(),
             b'c' => {
                 let units: Vec<u16> =
-                    bytes.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+                    bytes.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
                 String::from_utf16_lossy(&units)
             }
             _ => return None,
