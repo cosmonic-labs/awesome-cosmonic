@@ -353,6 +353,11 @@ async fn send_all(stream: &mut SendStream<Bytes>, body: Vec<u8>, end: bool) -> R
     Ok(())
 }
 
+/// Whether the peer has closed or reset `stream`, so that nothing more can be sent on it.
+fn peer_closed(stream: &mut SendStream<Bytes>) -> bool {
+    stream.poll_reset(&mut std::task::Context::from_waker(std::task::Waker::noop())).is_ready()
+}
+
 fn tcp_address(address: SocketAddr) -> ServerAddress {
     ServerAddress::Tcp(TcpAddress {
         address: address.ip().to_string(),
@@ -789,7 +794,12 @@ impl HostClientStream for NodeView<'_> {
         let Some(send) = stream.send.as_mut() else {
             return Ok(Err(plain("ERR_HTTP2_INVALID_STREAM", "The stream has been destroyed")));
         };
-        Ok(send_all(send, chunk, false).await.map(|()| true).map_err(protocol))
+        match send_all(send, chunk, false).await {
+            // The peer answered and closed the stream without reading the rest of the request.
+            // As in Node, the unread body is dropped; the response is still there to collect.
+            Err(_) if peer_closed(send) => Ok(Ok(true)),
+            sent => Ok(sent.map(|()| true).map_err(protocol)),
+        }
     }
 
     async fn finish(&mut self, self_: Resource<ClientStream>) -> Http2Result<Response> {
@@ -799,10 +809,10 @@ impl HostClientStream for NodeView<'_> {
         }
         if !stream.ended {
             stream.ended = true;
-            if let Some(send) = stream.send.as_mut()
-                && let Err(error) = send.send_data(Bytes::new(), true)
-            {
-                return Ok(Err(protocol(error)));
+            // A stream the peer already closed cannot be ended again; whether that was a
+            // complete answer or a failure is what the response below reports.
+            if let Some(send) = stream.send.as_mut() {
+                let _ = send.send_data(Bytes::new(), true);
             }
         }
         let Some(response) = stream.response.take() else {
