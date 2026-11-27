@@ -1,6 +1,6 @@
 // Jco: packages/jco/test/node/v8.js, "node:v8 with native and denied providers in %s" (fixture
 // node-v8). The host has no V8 of its own, so `cpu` is a root-only profile rather than samples
-// (see src/hosts/v8.rs); everything the fixture checks still holds.
+// (see src/hosts/v8/mod.rs); everything the fixture checks still holds.
 import assert from "node:assert/strict";
 
 import { test } from "vitest";

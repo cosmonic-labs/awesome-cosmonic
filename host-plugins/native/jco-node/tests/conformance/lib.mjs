@@ -233,8 +233,27 @@ function runnerArgs(wasm, options) {
     for (const dir of options.dirs ?? []) {
         args.push("--dir", dir);
     }
+    if (options.confineFs) {
+        args.push("--confine-fs");
+    }
     if (options.allowNet) {
         args.push("--allow-net");
+    }
+    if (options.confineNet) {
+        args.push("--confine-net");
+    }
+    // Native code is off unless a test turns it on: for the programs or libraries it names, or
+    // (`true`) for any.
+    for (const [allowed, listed, any] of [
+        [options.allowExec, "--allow-exec", "--allow-any-exec"],
+        [options.allowLibrary, "--allow-library", "--allow-any-library"],
+    ]) {
+        if (allowed === true) {
+            args.push(any);
+        }
+        for (const path of Array.isArray(allowed) ? allowed : []) {
+            args.push(listed, path);
+        }
     }
     if (options.hostLoopback?.length) {
         args.push("--allow-host-loopback", options.hostLoopback.join(","));

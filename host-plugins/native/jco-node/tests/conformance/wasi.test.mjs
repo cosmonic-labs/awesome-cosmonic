@@ -83,7 +83,8 @@ for (const backend of ["starlingmonkey", "quickjs"]) {
         try {
             // Jco compares both sides after JSON, which drops the fields Node leaves undefined.
             const expected = JSON.parse(JSON.stringify(native(sandbox)));
-            const { result } = await invoke(wasm, "run", ["node", sandbox], { grant: "wasi" });
+            // The preopen checks look at the host's files, which takes the fs grant as well.
+            const { result } = await invoke(wasm, "run", ["node", sandbox], { grant: ["wasi", "fs"] });
             const guest = JSON.parse(result);
             assert.deepEqual(guest.importObject, ["wasi_snapshot_preview1"]);
             assert.deepEqual(guest.unstable, ["wasi_unstable"]);
