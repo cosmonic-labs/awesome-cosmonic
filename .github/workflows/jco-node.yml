@@ -1,0 +1,110 @@
+# Builds the jco-node host plugin and runs its tests: the unit tests, then Jco's
+# own fixtures and examples against the plugin (the Vitest suites `cargo test`
+# drives through tests/suites.rs).
+name: jco-node
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "host-plugins/native/jco-node/**"
+      - ".github/workflows/jco-node.yml"
+  pull_request:
+    paths:
+      - "host-plugins/native/jco-node/**"
+      - ".github/workflows/jco-node.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUSTUP_TOOLCHAIN: "1.99.0"
+  NODE_VERSION: "24"
+  PNPM_VERSION: "11"
+  # The Jco commit the suites' fixtures and expectations come from: the one the
+  # vendored WIT was copied at (see wit/deps/README.md). Move the two together.
+  JCO_REVISION: 035d5abe3a036f38b36492996bc2eded15ab1582
+  JCO_DIR: ${{ github.workspace }}/jco
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: host-plugins/native/jco-node
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The Wasm targets are for Jco's own build, which RUSTUP_TOOLCHAIN also pins.
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy --component rustfmt --target wasm32-unknown-unknown --target wasm32-wasip1
+
+      - name: Cache Cargo dependencies and build outputs
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: jco-node
+          cache-bin: false
+          workspaces: |
+            host-plugins/native/jco-node -> target
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Run Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Cache the pinned Jco build
+        id: jco-cache
+        uses: actions/cache@8b402f58fbc84540c8b491a91e594a4576fec3d7 # v5.0.2
+        with:
+          path: jco
+          key: jco-node-jco-${{ runner.os }}-${{ runner.arch }}-${{ env.JCO_REVISION }}-node${{ env.NODE_VERSION }}-v1
+
+      - name: Check out the pinned Jco
+        if: steps.jco-cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bytecodealliance/jco
+          ref: ${{ env.JCO_REVISION }}
+          path: jco
+          persist-credentials: false
+
+      # `pnpm install` also installs the examples' dependencies, which their e2e tests need.
+      - name: Build Jco
+        if: steps.jco-cache.outputs.cache-hit != 'true'
+        working-directory: jco
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter '@bytecodealliance/jco' run build
+
+      # Componentizing a fixture takes about half a minute; they change only with Jco or the suites.
+      - name: Cache componentized fixtures
+        uses: actions/cache@8b402f58fbc84540c8b491a91e594a4576fec3d7 # v5.0.2
+        with:
+          path: host-plugins/native/jco-node/target/conformance
+          key: jco-node-fixtures-${{ runner.os }}-${{ runner.arch }}-${{ env.JCO_REVISION }}-${{ hashFiles('host-plugins/native/jco-node/tests/**') }}
+
+      - name: Install the suites' dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run the unit tests and the Jco suites
+        run: cargo test --locked
+
+      - name: Check dependency locks
+        run: git diff --exit-code -- Cargo.lock package-lock.json
