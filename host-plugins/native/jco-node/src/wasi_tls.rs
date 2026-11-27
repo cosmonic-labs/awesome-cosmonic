@@ -13,42 +13,33 @@
 //! Engine::builder().with_tls_provider(SharedTlsProvider::new(provider))
 //! ```
 
-use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
+use std::{future::Future, pin::Pin, time::Duration};
 
-use rustls::{ClientConfig, pki_types::ServerName};
+use rustls::pki_types::ServerName;
 use tokio_rustls::TlsConnector;
 use wasmtime_wasi_tls::{Error, TlsProvider, TlsStream, TlsTransport};
 
-use crate::hosts::tls_config::{crypto, describe, trust};
+use crate::{
+    errno::NodeError,
+    hosts::{tls::SecureContext, tls_config},
+};
 
 /// See the [module documentation](self).
 #[derive(Clone)]
 pub struct NodeTlsProvider {
-    config: Arc<ClientConfig>,
+    connector: TlsConnector,
     handshake_timeout: Duration,
 }
 
 impl NodeTlsProvider {
     /// A provider trusting `ca` (PEM or DER certificates), or the public web roots when it is
-    /// empty, and failing handshakes that take longer than `handshake_timeout`.
+    /// empty, and failing handshakes that take longer than `handshake_timeout` (Jco's is ten
+    /// seconds). `ca` that cannot be read is an error, not a reason to trust the web roots.
     pub fn new(ca: &[Vec<u8>], handshake_timeout: Duration) -> anyhow::Result<Self> {
-        let provider = crypto();
-        let verifier =
-            trust(ca, provider.clone()).map_err(|failure| anyhow::anyhow!("{}: {}", failure.code, failure.message))?;
-        let mut config = ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()?
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(verifier))
-            .with_no_client_auth();
-        config.alpn_protocols = vec![b"http/1.1".to_vec()];
-        Ok(Self { config: Arc::new(config), handshake_timeout })
-    }
-}
-
-impl Default for NodeTlsProvider {
-    /// The public web roots, and Jco's ten-second handshake timeout.
-    fn default() -> Self {
-        Self::new(&[], Duration::from_secs(10)).expect("the web roots make a valid verifier")
+        let context = SecureContext { ca: ca.to_vec(), ..SecureContext::default() };
+        let connector = tls_config::client(Some(&context), &[b"http/1.1"])
+            .map_err(|failure| anyhow::anyhow!("{}: {}", failure.code, failure.message))?;
+        Ok(Self { connector, handshake_timeout })
     }
 }
 
@@ -56,23 +47,23 @@ type Connecting = Pin<Box<dyn Future<Output = Result<Box<dyn TlsStream>, Error>>
 
 impl TlsProvider for NodeTlsProvider {
     fn connect(&self, server_name: String, transport: Box<dyn TlsTransport>) -> Connecting {
-        let connector = TlsConnector::from(self.config.clone());
+        let connector = self.connector.clone();
         let timeout = self.handshake_timeout;
         Box::pin(async move {
             let name = ServerName::try_from(server_name.clone())
                 .map_err(|_| Error::msg(format!("invalid server name {server_name}")))?;
-            match tokio::time::timeout(timeout, connector.connect(name, transport)).await {
-                Err(_) => Err(Error::msg("TLS handshake timed out")),
-                Ok(Err(failure)) => {
-                    Err(Error::msg(match failure.get_ref().and_then(|inner| inner.downcast_ref::<rustls::Error>()) {
-                        Some(tls) => {
-                            let (code, message) = describe(tls, &server_name);
-                            format!("{code}: {message}")
-                        }
-                        None => failure.to_string(),
-                    }))
-                }
-                Ok(Ok(stream)) => Ok(Box::new(stream) as Box<dyn TlsStream>),
+            let failed = |failure: std::io::Error| match tls_config::tls_failure(&failure) {
+                Some(_) => tls_config::node_tls_error(&failure, &server_name),
+                // The transport is the guest's stream, not a host socket: its failure is
+                // whatever that stream said, with no errno to word as Node would.
+                None => NodeError { message: failure.to_string(), ..NodeError::default() },
+            };
+            let handshake = async { connector.connect(name, transport).await.map_err(failed) };
+            match tls_config::within(timeout, handshake).await {
+                Ok(stream) => Ok(Box::new(stream) as Box<dyn TlsStream>),
+                // `wasi:tls` errors are a message and nothing else, so Node's code leads it.
+                Err(NodeError { code: Some(code), message, .. }) => Err(Error::msg(format!("{code}: {message}"))),
+                Err(failure) => Err(Error::msg(failure.message)),
             }
         })
     }
