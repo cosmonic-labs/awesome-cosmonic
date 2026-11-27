@@ -11,9 +11,12 @@ use wash_runtime::wasmtime;
 use crate::{
     bindings::jco::node::timers::{Error, Host},
     callbacks::Job,
+    errno::NodeError,
     plugin::NodeView,
     state::{Capability, lock},
 };
+
+crate::node_error_from!(Error {});
 
 #[derive(Default)]
 pub(crate) struct Timers {
@@ -31,12 +34,15 @@ impl Drop for Timers {
 
 impl Host for NodeView<'_> {
     async fn schedule(&mut self, delay_ms: u32, repeat: bool, callback: u32) -> wasmtime::Result<Result<u32, Error>> {
+        // Jco's default timers provider is not a refusal to map an adapter: without one the
+        // guest shim falls back to its own timers, and this is the error that tells it to.
         if !self.node.allows(Capability::Timers) {
-            return Ok(Err(Error {
-                name: "Error".into(),
-                message: "node:timers host timers are not supported by this host".into(),
-                code: Some("ERR_JCO_UNSUPPORTED_NODE_API".into()),
-            }));
+            let unsupported = NodeError::coded(
+                "Error",
+                "ERR_JCO_UNSUPPORTED_NODE_API",
+                "node:timers host timers are not supported by this host",
+            );
+            return Ok(Err(unsupported.into()));
         }
         let jobs = self.node.jobs.clone();
         // Node clamps a delay below 1ms to 1ms; a zero-period interval would also spin.
@@ -54,7 +60,8 @@ impl Host for NodeView<'_> {
                         lock(&node.timers).running.remove(&id);
                     }
                 }
-                if jobs.send(Job::Timer { callback }).is_err() || !repeat {
+                // An interval whose guest is behind waits for room rather than piling up ticks.
+                if jobs.deliver(Job::Timer { callback }).await.is_err() || !repeat {
                     break;
                 }
             }

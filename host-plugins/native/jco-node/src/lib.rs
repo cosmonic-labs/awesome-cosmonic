@@ -5,19 +5,19 @@
 // errno, syscall, ...), returned to the guest as they are; boxing them would only add a
 // conversion at every host function.
 #![allow(clippy::result_large_err)]
-// Immediately called closures stand in for `try` blocks, so one cleanup follows every exit.
-#![allow(clippy::redundant_closure_call)]
 
 pub mod callbacks;
 pub mod errno;
 pub mod hosts;
-pub mod json;
+pub mod limits;
+pub mod paths;
 pub mod plugin;
 pub mod state;
 pub mod wasi_tls;
 
+pub use limits::Limits;
 pub use plugin::{JcoNode, PLUGIN_ID};
-pub use state::{Capability, Grants, ProcessIdentity};
+pub use state::{Capability, Grants, Native, NativeCode, ProcessIdentity};
 
 /// The Node.js release guests are told they run on unless the embedder says otherwise. Jco's
 /// builtins follow this line.

@@ -8,15 +8,14 @@
 use wash_runtime::wasmtime::{self, component::Resource};
 
 use crate::{
-    bindings::jco::node::worker_threads::{Error, Host, HostWorker, Worker, WorkerInfo},
-    hosts::denied_message,
+    bindings::jco::node::worker_threads::{Errno, Error, Host, HostWorker, Worker, WorkerInfo},
+    errno::NodeError,
+    hosts::require,
     plugin::NodeView,
     state::Capability,
 };
 
-fn coded(code: String, message: String) -> Error {
-    Error { name: "Error".into(), message, code: Some(code), errno: None, syscall: None }
-}
+crate::node_error_from!(Error { errno: Errno, syscall });
 
 impl Host for NodeView<'_> {
     async fn create_worker(
@@ -26,16 +25,14 @@ impl Host for NodeView<'_> {
         _environment: String,
         _listener: u32,
     ) -> wasmtime::Result<Result<Resource<Worker>, Error>> {
-        let capability = Capability::WorkerThreads;
-        if !self.node.allows(capability) {
-            return Ok(Err(coded(capability.denied_code(), denied_message(capability))));
-        }
-        Ok(Err(coded(
-            "ERR_JCO_UNSUPPORTED_NODE_API".into(),
+        require!(self, Capability::WorkerThreads);
+        let unsupported = NodeError::coded(
+            "Error",
+            "ERR_JCO_UNSUPPORTED_NODE_API",
             "node:worker_threads Worker is not supported by this host: a worker runs JavaScript on the host, \
-             and this host has no JavaScript engine outside the component"
-                .into(),
-        )))
+             and this host has no JavaScript engine outside the component",
+        );
+        Ok(Err(unsupported.into()))
     }
 }
 

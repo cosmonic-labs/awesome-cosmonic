@@ -10,7 +10,6 @@ use wash_runtime::wasmtime;
 
 use crate::{
     bindings::jco::node::inspector::{BroadcastTarget, CommandResponse, ConnectKind, Error, Failure, Host},
-    hosts::denied_variant,
     plugin::NodeView,
     state::Capability,
 };
@@ -22,11 +21,7 @@ const UNAVAILABLE: &str =
 
 impl NodeView<'_> {
     fn inspector_allowed(&self) -> Result<(), Error> {
-        if self.node.allows(Capability::Inspector) {
-            Ok(())
-        } else {
-            Err(Error::Denied(denied_variant(Capability::Inspector)))
-        }
+        self.node.require(Capability::Inspector).map_err(|denied| Error::Denied(denied.variant()))
     }
 }
 

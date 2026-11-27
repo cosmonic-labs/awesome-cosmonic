@@ -10,7 +10,6 @@ use wasmtime_wasi::{
 
 use crate::{
     bindings::jco::node::console::{Host, OutputDestination},
-    hosts::denied_trap,
     plugin::NodeView,
     state::Capability,
 };
@@ -81,23 +80,17 @@ pub(crate) fn color_depth(environment: &std::collections::BTreeMap<String, Strin
 
 impl Host for NodeView<'_> {
     async fn write(&mut self, destination: OutputDestination, value: String) -> wasmtime::Result<()> {
-        if !self.node.allows(Capability::Console) {
-            return Err(denied_trap(Capability::Console));
-        }
+        self.node.require(Capability::Console)?;
         self.write_stdio(destination, value.into_bytes()).await
     }
 
     async fn is_terminal(&mut self, destination: OutputDestination) -> wasmtime::Result<bool> {
-        if !self.node.allows(Capability::Console) {
-            return Err(denied_trap(Capability::Console));
-        }
+        self.node.require(Capability::Console)?;
         self.stdio_is_terminal(destination)
     }
 
     async fn color_depth(&mut self, destination: OutputDestination) -> wasmtime::Result<u8> {
-        if !self.node.allows(Capability::Console) {
-            return Err(denied_trap(Capability::Console));
-        }
+        self.node.require(Capability::Console)?;
         let is_terminal = self.stdio_is_terminal(destination)?;
         Ok(color_depth(&self.node.process().environment, is_terminal))
     }

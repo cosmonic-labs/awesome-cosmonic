@@ -9,14 +9,20 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs::File,
-    path::PathBuf,
+    io,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
     time::Instant,
 };
 
 use tokio::sync::mpsc;
 
-use crate::callbacks::Job;
+use crate::{
+    callbacks::{JobSender, Queued},
+    hosts::net::NetworkPolicy,
+    limits::Limits,
+    paths::{Access, Anchored, FsRoots, Links},
+};
 
 /// One interface of `jco:node@0.1.0`, as a thing a workload can be granted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -127,15 +133,81 @@ impl Capability {
         }
     }
 
+    /// The message Jco's default provider refuses the interface's calls with.
+    pub fn denied_message(self) -> String {
+        match self {
+            // Five of Jco's default providers word their own refusal.
+            Capability::CryptoKdf => "node:crypto host derivation is not supported in a WebAssembly component: map a \
+                                      key derivation provider"
+                .into(),
+            Capability::Fs => "node:fs requires an explicitly configured filesystem host provider".into(),
+            Capability::Sqlite => "node:sqlite requires an explicit jco:node/sqlite host provider.".into(),
+            Capability::Http => "node:http requires an HTTP provider; select --with-nodejs-http-via or map \
+                                 jco:node/http@0.1.0 to an application host"
+                .into(),
+            Capability::Http2 => {
+                "node:http2 requires an HTTP/2 provider; map jco:node/http2@0.1.0 to an application host".into()
+            }
+            _ => format!("{} requires an application-provided host adapter", self.module()),
+        }
+    }
+
     /// The code Jco's guest shims raise when the interface has no provider:
-    /// `ERR_JCO_<MODULE>_ADAPTER_REQUIRED`.
+    /// `ERR_JCO_<MODULE>_ADAPTER_REQUIRED`. Key derivation is the exception: Jco always maps it,
+    /// to a provider that refuses every call as an unsupported API.
     pub fn denied_code(self) -> String {
+        if self == Capability::CryptoKdf {
+            return "ERR_JCO_UNSUPPORTED_NODE_API".into();
+        }
         let module = self.module().trim_start_matches("node:").to_uppercase();
         format!("ERR_JCO_{module}_ADAPTER_REQUIRED")
     }
 
     pub fn from_interface(name: &str) -> Option<Capability> {
         Capability::ALL.into_iter().find(|capability| capability.interface() == name)
+    }
+}
+
+/// A call refused because its interface was not granted: the error Jco's own default provider
+/// raises for that interface, in whichever shape the interface reports errors.
+///
+/// Interfaces with an `error` record convert it with `From` (see
+/// [`node_error_from!`](crate::node_error_from)); the others use [`variant`](Self::variant) or
+/// [`trap`](Self::trap).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Denied(pub Capability);
+
+impl Denied {
+    /// `ERR_JCO_<MODULE>_ADAPTER_REQUIRED` (`ERR_JCO_UNSUPPORTED_NODE_API` for `crypto-kdf`).
+    pub fn code(self) -> String {
+        self.0.denied_code()
+    }
+
+    pub fn message(self) -> String {
+        self.0.denied_message()
+    }
+
+    /// The payload of the `denied` case, on interfaces whose error is a variant.
+    pub fn variant(self) -> String {
+        format!("map jco:node/{}@0.1.0 to a host adapter to grant it", self.0.interface())
+    }
+
+    /// For an interface whose functions return no `result`. Jco's JavaScript host throws a coded
+    /// `Error` there; a WIT function with no error case has nothing to carry one in, so the call
+    /// traps with the same code and message.
+    pub fn trap(self) -> wash_runtime::wasmtime::Error {
+        wash_runtime::wasmtime::Error::msg(format!(
+            "{}: {} (grant jco:node/{} to the workload)",
+            self.code(),
+            self.message(),
+            self.0.interface()
+        ))
+    }
+}
+
+impl From<Denied> for wash_runtime::wasmtime::Error {
+    fn from(denied: Denied) -> Self {
+        denied.trap()
     }
 }
 
@@ -174,8 +246,8 @@ impl FromIterator<Capability> for Grants {
     }
 }
 
-/// How the guest's `process` describes itself. Nothing here is read from the host unless the
-/// embedder put it there.
+/// How the guest's `process` describes itself. Nothing here is read from the host: an embedder
+/// that wants the guest to see its own directory or arguments puts them here.
 #[derive(Debug, Clone)]
 pub struct ProcessIdentity {
     /// `process.argv`; Node always has at least the executable and the script.
@@ -188,6 +260,11 @@ pub struct ProcessIdentity {
     pub cwd: PathBuf,
     /// The Node release the guest is told it runs on, with the leading `v`.
     pub node_version: String,
+    /// The guest's process is the host process as far as descriptors 0 to 2 go: `node:tty` sees
+    /// the host's terminals there and a child spawned with `stdio: 'inherit'` is handed them.
+    /// For an embedder that runs one guest as its own program (`jco-node-run`). Off, the host's
+    /// standard streams stay private and the guest has only its WASI ones.
+    pub host_stdio: bool,
 }
 
 impl Default for ProcessIdentity {
@@ -196,9 +273,73 @@ impl Default for ProcessIdentity {
             argv: vec!["node".into()],
             exec_path: "/usr/local/bin/node".into(),
             exec_argv: Vec::new(),
-            cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")),
+            cwd: PathBuf::from("/"),
             node_version: crate::NODE_VERSION.into(),
+            host_stdio: false,
         }
+    }
+}
+
+/// Which native code of one kind (programs, or libraries) an instance may run. This is the
+/// host operator's to say and never the workload's: nothing a workload lists or configures
+/// changes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Native {
+    /// None. The interface is refused as if the workload had not been granted it.
+    #[default]
+    Disabled,
+    /// Only these, as absolute host paths. An empty list is nothing, with the interface on.
+    Listed(Vec<PathBuf>),
+    /// Whatever the host's user may run or load: this is granting the host.
+    Any,
+}
+
+impl Native {
+    pub fn enabled(&self) -> bool {
+        *self != Native::Disabled
+    }
+}
+
+/// The native code the `child-process` and `ffi` grants reach. Neither grant can be sandboxed:
+/// a program or library the guest runs does whatever the host's user may. So both are off
+/// unless the embedder turns them on, and what it can then decide is which programs and
+/// libraries, by naming them here.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NativeCode {
+    /// The programs `child-process` starts. [`Native::Any`] is any program the host's user may
+    /// run, found through the guest's `PATH`.
+    pub executables: Native,
+    /// The libraries `ffi` (and a SQLite extension) loads. [`Native::Any`] is any library
+    /// inside the roots, anywhere on the loader's search path by bare name, and the host
+    /// process's own image.
+    pub libraries: Native,
+}
+
+impl NativeCode {
+    /// Everything, as an embedder running only its own code may choose.
+    pub const ANY: Self = Self { executables: Native::Any, libraries: Native::Any };
+
+    /// Whether the embedder turned on the native code `capability` is made of. Only
+    /// `child-process` and `ffi` are; every other interface is the workload's to be granted.
+    pub fn enables(&self, capability: Capability) -> bool {
+        match capability {
+            Capability::ChildProcess => self.executables.enabled(),
+            Capability::Ffi => self.libraries.enabled(),
+            _ => true,
+        }
+    }
+
+    /// The entry of the allowlist `allowed` that `name` names: the one with that file name for a
+    /// bare name (no search path is consulted), else the one at that path, taken against
+    /// `directory` and compared as spelled, without following links. A link's target is thus
+    /// allowed only when listed itself, and a multi-call binary only under the names listed.
+    pub fn allowed<'a>(allowed: &'a [PathBuf], name: &Path, directory: &Path) -> Option<&'a Path> {
+        let bare = name.components().count() == 1 && name.file_name().is_some();
+        let wanted = crate::paths::normalize(&directory.join(name));
+        allowed
+            .iter()
+            .find(|entry| if bare { entry.file_name() == name.file_name() } else { **entry == wanted })
+            .map(PathBuf::as_path)
     }
 }
 
@@ -209,16 +350,23 @@ pub struct InstanceTemplate {
     pub identity: ProcessIdentity,
     /// The workload's environment; the guest's `process.env` starts as a copy.
     pub environment: BTreeMap<String, String>,
-    /// The process's side of `node:cluster`, shared by its instances.
+    /// How instances take part in `node:cluster`; each gets its own state from it.
     pub cluster: Arc<crate::hosts::cluster::Cluster>,
+    /// What path-taking interfaces may reach. `None` confines an instance to the directories its
+    /// store was given (the workload's volume mounts).
+    pub fs_roots: Option<FsRoots>,
+    /// What the instance's sockets may reach; each instance gets its own lookup history.
+    pub network: NetworkPolicy,
+    /// Which programs and libraries the `child-process` and `ffi` grants reach.
+    pub native: NativeCode,
+    /// What an instance may make the host hold or do.
+    pub limits: Arc<Limits>,
 }
 
 /// An open file behind a guest-visible descriptor.
 #[derive(Debug)]
 pub struct OpenFile {
     pub file: File,
-    /// The path it was opened with, for error messages.
-    pub path: String,
     /// Opened with `O_APPEND`, where positioned writes still append.
     pub append: bool,
 }
@@ -234,6 +382,8 @@ pub struct VirtualProcess {
     pub flags: HashMap<&'static str, bool>,
     pub source_maps_enabled: bool,
     pub umask: u32,
+    /// `os.getPriority()`: a number the guest sets and reads back, never the host's scheduling.
+    pub priority: i32,
     pub report: ReportOptions,
 }
 
@@ -300,6 +450,11 @@ impl Descriptors {
         self.open.get_mut(&descriptor)
     }
 
+    /// How many descriptors are open.
+    pub fn count(&self) -> usize {
+        self.open.len()
+    }
+
     pub fn remove(&mut self, descriptor: u32) -> Option<OpenFile> {
         self.open.remove(&descriptor)
     }
@@ -312,21 +467,31 @@ pub struct NodeInstance {
     pub started: Instant,
     pub process: Mutex<VirtualProcess>,
     pub descriptors: Mutex<Descriptors>,
+    /// The directories path-taking interfaces may reach; see [`host_path`](Self::host_path).
+    pub fs_roots: FsRoots,
+    /// What the instance's sockets may reach: checked before every connect, bind and lookup.
+    pub network: NetworkPolicy,
+    /// Which programs and libraries the `child-process` and `ffi` grants reach.
+    pub native: NativeCode,
+    /// What the instance may make the host hold or do: every interface reads its bounds here.
+    pub limits: Arc<Limits>,
     /// Work for the guest's callback exports, delivered by [`crate::callbacks::Pump`].
-    pub jobs: mpsc::UnboundedSender<Job>,
-    pub(crate) job_queue: Mutex<Option<mpsc::UnboundedReceiver<Job>>>,
+    pub jobs: JobSender,
+    pub(crate) job_queue: Mutex<Option<mpsc::UnboundedReceiver<Queued>>>,
     /// Per-interface state that only its own module understands.
     pub(crate) timers: Mutex<crate::hosts::timers::Timers>,
     pub(crate) terminals: Mutex<crate::hosts::tty::Terminals>,
     pub(crate) tracing: Mutex<crate::hosts::trace_events::Tracing>,
     pub(crate) libraries: Mutex<crate::hosts::ffi::Libraries>,
     pub(crate) tls_contexts: Mutex<crate::hosts::tls::Contexts>,
+    pub(crate) zlib_engines: crate::hosts::zlib::OpenEngines,
     pub(crate) cluster: Arc<crate::hosts::cluster::Cluster>,
 }
 
 impl NodeInstance {
-    pub fn new(template: &InstanceTemplate) -> Arc<Self> {
-        let (jobs, queue) = mpsc::unbounded_channel();
+    /// An instance of `template`'s component whose store was given the directories `mounts`.
+    pub fn new(template: &InstanceTemplate, mounts: FsRoots) -> Arc<Self> {
+        let (jobs, queue) = JobSender::channel(template.limits.callbacks.backlog);
         Arc::new(Self {
             grants: template.grants.clone(),
             identity: template.identity.clone(),
@@ -340,9 +505,14 @@ impl NodeInstance {
                 flags: HashMap::new(),
                 source_maps_enabled: false,
                 umask: 0o022,
+                priority: 0,
                 report: ReportOptions::default(),
             }),
             descriptors: Mutex::default(),
+            fs_roots: template.fs_roots.clone().unwrap_or(mounts),
+            network: template.network.for_instance(),
+            native: template.native.clone(),
+            limits: template.limits.clone(),
             jobs,
             job_queue: Mutex::new(Some(queue)),
             timers: Mutex::default(),
@@ -350,12 +520,16 @@ impl NodeInstance {
             tracing: Mutex::default(),
             libraries: Mutex::default(),
             tls_contexts: Mutex::default(),
-            cluster: template.cluster.clone(),
+            zlib_engines: Default::default(),
+            cluster: template.cluster.for_instance(&template.limits.cluster),
         })
     }
 
+    /// Whether the instance may use the interface: its workload was granted it and, for the
+    /// two interfaces that are native code, the embedder turned that on. Every refusal goes
+    /// through here ([`require`](Self::require)), so a guest cannot tell the two apart.
     pub fn allows(&self, capability: Capability) -> bool {
-        self.grants.allows(capability)
+        self.grants.allows(capability) && self.native.enables(capability)
     }
 
     pub fn process(&self) -> MutexGuard<'_, VirtualProcess> {
@@ -366,10 +540,42 @@ impl NodeInstance {
         lock(&self.descriptors)
     }
 
-    /// Resolve a guest path against the guest's working directory.
-    pub fn resolve(&self, path: &str) -> PathBuf {
-        let path = std::path::Path::new(path);
-        if path.is_absolute() { path.to_path_buf() } else { self.process().cwd.join(path) }
+    /// Refuse a call on an interface that was not granted:
+    /// `self.node.require(Capability::Fs)?`, or the `hosts::require!` macro where
+    /// the refusal is the inner `Err` of a host function's result.
+    pub fn require(&self, capability: Capability) -> Result<(), Denied> {
+        if self.allows(capability) { Ok(()) } else { Err(Denied(capability)) }
+    }
+
+    /// The mode a file or directory the guest creates gets: what it asked for, less its own
+    /// `process.umask()`. The host's umask applies on top, so a guest can tighten the host's but
+    /// not loosen it.
+    pub fn creation_mode(&self, mode: u32) -> u32 {
+        mode & !self.process().umask
+    }
+
+    /// The guest's `path` as it reads it: absolute, against its working directory. For messages
+    /// and for what is handed back to the guest; never for touching the host.
+    pub fn guest_path(&self, path: impl AsRef<Path>) -> PathBuf {
+        self.process().cwd.join(path)
+    }
+
+    /// The host path behind the guest's `path`: taken relative to the guest's working directory
+    /// and confined to the instance's roots, with symbolic links resolved. The one way any
+    /// interface turns a guest path into a host one; see [`FsRoots::resolve`] for the failures
+    /// (`EACCES` outside the roots, `EROFS`, `ELOOP`). The result is a name, good for comparing
+    /// and reporting: before the host acts on it, it is anchored.
+    pub fn host_path(&self, path: impl AsRef<Path>, access: Access, links: Links) -> io::Result<PathBuf> {
+        let cwd = self.process().cwd.clone();
+        self.fs_roots.resolve(&cwd, path.as_ref(), access, links)
+    }
+
+    /// [`host_path`](Self::host_path), anchored: the path a call then acts on, for as long as it
+    /// is held. Whatever turns a guest path into something the host is asked to open, enter or
+    /// load goes through here (or anchors the host path itself); see [`FsRoots::anchor`] for
+    /// what `links` pins.
+    pub fn anchored_path(&self, path: impl AsRef<Path>, access: Access, links: Links) -> io::Result<Anchored> {
+        self.fs_roots.anchor(&self.host_path(path, access, links)?, links)
     }
 }
 
@@ -391,10 +597,81 @@ mod tests {
     }
 
     #[test]
+    fn an_ungranted_interface_refuses_as_jco_does() {
+        let mut template = InstanceTemplate::default();
+        template.grants.grant(Capability::Os);
+        let node = NodeInstance::new(&template, FsRoots::default());
+        assert_eq!(node.require(Capability::Os), Ok(()));
+
+        let denied = node.require(Capability::Dns).unwrap_err();
+        assert_eq!(denied.code(), "ERR_JCO_DNS_ADAPTER_REQUIRED");
+        assert_eq!(denied.message(), "node:dns requires an application-provided host adapter");
+        assert_eq!(denied.variant(), "map jco:node/dns@0.1.0 to a host adapter to grant it");
+        assert!(denied.trap().to_string().starts_with("ERR_JCO_DNS_ADAPTER_REQUIRED: node:dns requires"));
+    }
+
+    #[test]
+    fn an_instance_reaches_no_path_until_it_is_given_a_root() {
+        let node = NodeInstance::new(&InstanceTemplate::default(), FsRoots::default());
+        let refused = node.host_path("/proc/self/environ", Access::Read, Links::Follow).unwrap_err();
+        assert_eq!(refused.raw_os_error(), Some(libc::EACCES));
+
+        let open = InstanceTemplate { fs_roots: Some(FsRoots::Unconfined), ..Default::default() };
+        let node = NodeInstance::new(&open, FsRoots::default());
+        assert_eq!(node.host_path("x", Access::Write, Links::Follow).unwrap(), Path::new("/x"));
+    }
+
+    #[test]
+    fn native_code_is_off_until_the_embedder_turns_it_on() {
+        let instance = |native: NativeCode| {
+            let template = InstanceTemplate { grants: Grants::all(), native, ..Default::default() };
+            NodeInstance::new(&template, FsRoots::default())
+        };
+        let native = [Capability::ChildProcess, Capability::Ffi];
+
+        // Granted everything, a workload still has neither: refused as an ungranted interface is.
+        let node = instance(NativeCode::default());
+        for capability in Capability::ALL {
+            assert_eq!(node.allows(capability), !native.contains(&capability), "{capability:?}");
+        }
+        let refused = node.require(Capability::ChildProcess).unwrap_err();
+        assert_eq!(refused.code(), "ERR_JCO_CHILD_PROCESS_ADAPTER_REQUIRED");
+        assert_eq!(node.require(Capability::Ffi).unwrap_err().code(), "ERR_JCO_FFI_ADAPTER_REQUIRED");
+
+        // Each kind is turned on by itself, by a list (an empty one too) or for anything.
+        let listed = NativeCode { executables: Native::Listed(Vec::new()), ..NativeCode::default() };
+        let node = instance(listed);
+        assert!(node.allows(Capability::ChildProcess) && !node.allows(Capability::Ffi));
+        let any = NativeCode { libraries: Native::Any, ..NativeCode::default() };
+        let node = instance(any);
+        assert!(node.allows(Capability::Ffi) && !node.allows(Capability::ChildProcess));
+        assert!(native.iter().all(|capability| instance(NativeCode::ANY).allows(*capability)));
+
+        // Turning it on grants nothing: that is still the workload's `host_interfaces`.
+        let ungranted = InstanceTemplate { native: NativeCode::ANY, ..Default::default() };
+        let node = NodeInstance::new(&ungranted, FsRoots::default());
+        assert!(!node.allows(Capability::Ffi) && !node.allows(Capability::ChildProcess));
+    }
+
+    #[test]
+    fn an_allowlist_names_files_not_search_paths() {
+        let allowed = [PathBuf::from("/usr/bin/git"), PathBuf::from("/opt/tools/convert")];
+        let find = |name: &str, directory: &str| NativeCode::allowed(&allowed, Path::new(name), Path::new(directory));
+        // A bare name is the listed file of that name, wherever `PATH` would have led.
+        assert_eq!(find("git", "/tmp"), Some(Path::new("/usr/bin/git")));
+        assert_eq!(find("sh", "/tmp"), None);
+        // A path is that file and no other, however it is spelled.
+        assert_eq!(find("/usr/bin/git", "/tmp"), Some(Path::new("/usr/bin/git")));
+        assert_eq!(find("../bin/./git", "/usr/lib"), Some(Path::new("/usr/bin/git")));
+        assert_eq!(find("./git", "/tmp"), None);
+        assert_eq!(find("/usr/bin/git/../sh", "/"), None);
+    }
+
+    #[test]
     fn instances_do_not_share_a_process() {
         let template = InstanceTemplate::default();
-        let first = NodeInstance::new(&template);
-        let second = NodeInstance::new(&template);
+        let first = NodeInstance::new(&template, FsRoots::default());
+        let second = NodeInstance::new(&template, FsRoots::default());
         first.process().environment.insert("ONLY_FIRST".into(), "1".into());
         assert!(!second.process().environment.contains_key("ONLY_FIRST"));
     }

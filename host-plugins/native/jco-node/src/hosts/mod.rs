@@ -1,4 +1,5 @@
-//! One module per `jco:node` interface.
+//! One module per `jco:node` interface, plus what they share: the grant check ([`require!`]) and
+//! the sockets and network policy under the network interfaces ([`net`]).
 
 pub mod child_process;
 pub mod cluster;
@@ -11,6 +12,7 @@ pub mod fs;
 pub mod http;
 pub mod http2;
 pub mod inspector;
+pub mod net;
 pub mod os;
 pub mod process;
 pub mod sqlite;
@@ -24,28 +26,24 @@ pub mod wasi;
 pub mod worker_threads;
 pub mod zlib;
 
-use wash_runtime::wasmtime;
-
-use crate::state::Capability;
-
-/// The message Jco's default providers refuse with.
-pub(crate) fn denied_message(capability: Capability) -> String {
-    format!("{} requires an application-provided host adapter", capability.module())
+/// Refuse a host function's call unless `capability` was granted, with the error Jco's default
+/// provider raises for that interface. For functions returning `wasmtime::Result<Result<_, E>>`
+/// where `E: From<Denied>`; the body continues when the grant is there:
+///
+/// ```ignore
+/// async fn hostname(&mut self) -> wasmtime::Result<Result<String, Error>> {
+///     require!(self, Capability::Os);
+///     ...
+/// }
+/// ```
+///
+/// A function with no error case traps instead: `self.node.require(Capability::Console)?`.
+macro_rules! require {
+    ($view:expr, $capability:expr) => {
+        if let Err(denied) = $view.node.require($capability) {
+            return Ok(Err(denied.into()));
+        }
+    };
 }
 
-/// The `denied` case Jco's default providers refuse with on interfaces whose error is a variant.
-pub(crate) fn denied_variant(capability: Capability) -> String {
-    format!("map jco:node/{}@0.1.0 to a host adapter to grant it", capability.interface())
-}
-
-/// Refuse a call on an interface whose functions return no `result`. Jco's JavaScript host
-/// throws a coded `Error` here; a WIT function with no error case has nothing to carry one in,
-/// so the call traps with the same code and message.
-pub(crate) fn denied_trap(capability: Capability) -> wasmtime::Error {
-    wasmtime::Error::msg(format!(
-        "{}: {} (grant jco:node/{} to the workload)",
-        capability.denied_code(),
-        denied_message(capability),
-        capability.interface()
-    ))
-}
+pub(crate) use require;
