@@ -10,6 +10,7 @@ arrive on a future or stream.
 | Package | Contract |
 | --- | --- |
 | [`cosmonic:agent`](https://github.com/cosmonic-labs/agent-sdk/tree/main/wit/cosmonic-agent) 0.4.2 | Developed in [cosmonic-labs/agent-sdk](https://github.com/cosmonic-labs/agent-sdk). An API for calling models, tools, and durable sessions without tying a component to one inference provider. |
+| [`cosmonic:compute`](cosmonic-compute/world.wit) 0.0.2 | An API for opening sandboxed compute sessions from granted profiles and running commands in them, with session snapshots and restore. |
 | [`cosmonic:cron`](cosmonic-cron/world.wit) 0.1.0 | An API for being called on crontab, interval and one-shot schedules, declared with a workload or registered at run time, with time spelled in `wasi:clocks@0.3.0` types. |
 | [`cosmonic:kafka`](cosmonic-kafka/world.wit) 0.5.1 | An API for publishing, consuming, and handling Kafka records through host-owned, binding-scoped clients, with optional transactions. |
 | [`cosmonic:notifications`](cosmonic-notifications/world.wit) 0.3.0 | Portable user notifications with caller-scoped response queues, actions, replies, and native futures and streams. |

@@ -1,0 +1,91 @@
+package cosmonic:compute@0.0.2;
+
+interface types {
+    /// An opaque identifier issued for one compute session.
+    ///
+    /// Pass this string unchanged to operations on the owning host.
+    /// The provider retains the session until deletion or expiry.
+    /// The host checks the originating host and workload IDs from trusted caller
+    /// context and requires the caller's current profile grant.
+    type session-id = string;
+
+    /// Opaque identifier for an immutable restore point with provider-managed retention.
+    ///
+    /// The snapshot and any sessions restored from it inherit the source session's owner.
+    type snapshot-id = string;
+
+    variant snapshot-error {
+        /// This provider cannot capture the session's environment.
+        unsupported(option<string>),
+        denied(option<string>),
+        /// The session expired or was deleted.
+        session-ended,
+        /// A consistent snapshot cannot be taken while work is in progress.
+        busy(option<string>),
+        unavailable(string),
+        other(option<string>),
+    }
+
+    /// Backend used by a configured compute profile.
+    enum compute-backend {
+        process-bubblewrap,
+        process-seatbelt,
+        process-wsl,
+        ssh,
+        container,
+        vm,
+        k8s-pod,
+        k8s-deployment,
+        k8s-kubevirt,
+        microsandbox,
+        cloudrun,
+        aws-lambda-microvm,
+        openvmm,
+        youki,
+        gke-agent-sandbox,
+        wasm-linux,
+        host,
+    }
+
+    /// How far a backend keeps commands from the machine running the caller.
+    /// Cases are ordered from least to most isolated.
+    enum isolation {
+        /// Commands act directly on a real machine:
+        /// the one running the caller, or one reached over SSH.
+        host-access,
+        /// A process sandbox confines commands on the machine running the caller.
+        process-sandbox,
+        /// A container or pod with its own namespaces, sharing a kernel with its host.
+        shared-kernel,
+        /// A virtual machine or other guest with a kernel of its own.
+        separate-kernel,
+        /// A cloud sandbox on another machine, across the network.
+        separate-machine,
+    }
+
+    /// How the provider obtains the environment in which the session runs commands.
+    variant acquisition {
+        /// Use the persistent target configured for the profile.
+        /// A profile can allow creation of a missing target.
+        /// The target survives the end of the session.
+        attach,
+        /// Create a fresh target for this session. The session owns its lifetime.
+        provision,
+    }
+
+    /// Failures reported when inspecting a profile's capabilities or running a command.
+    variant compute-error {
+        /// The provider does not implement the requested operation.
+        unsupported,
+        /// The workload lacks permission for the operation.
+        denied,
+        /// The provider or target cannot serve the request at this time.
+        unavailable(string),
+        /// The request contains invalid input.
+        invalid(string),
+        /// Dispatch may have succeeded. Retrying can repeat side effects.
+        outcome-unknown(string),
+        /// An unclassified failure with an optional diagnostic message.
+        other(option<string>),
+    }
+}

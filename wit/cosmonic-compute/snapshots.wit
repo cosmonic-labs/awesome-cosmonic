@@ -1,0 +1,33 @@
+package cosmonic:compute@0.0.2;
+
+interface snapshots {
+    use types.{session-id, snapshot-id, snapshot-error};
+
+    /// Captures a restore point and leaves the session usable.
+    ///
+    /// Unknown, expired, deleted, or inaccessible IDs yield session-ended.
+    snapshot-session: async func(target: session-id) -> result<snapshot-id, snapshot-error>;
+
+    record restore-options {
+        /// Maximum lifetime of the new session in nanoseconds, subject to the provider's finite limit.
+        max-duration: option<u64>,
+    }
+
+    variant restore-error {
+        unsupported(option<string>),
+        denied(option<string>),
+        /// The snapshot is unknown, expired, or hidden from this workload.
+        not-found,
+        /// The provider cannot restore this snapshot format or environment.
+        incompatible(option<string>),
+        unavailable(string),
+        /// The provider may already have created a target. Retrying can create another.
+        outcome-unknown(string),
+        other(option<string>),
+    }
+
+    /// Creates an independent session with a new ID under the snapshot's original profile.
+    ///
+    /// The host checks current grants. Restoring leaves the snapshot available for reuse.
+    restore-session: async func(target: snapshot-id, options: restore-options) -> result<session-id, restore-error>;
+}

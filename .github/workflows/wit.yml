@@ -1,5 +1,6 @@
-# Validates the cosmonic:cron, cosmonic:kafka and cosmonic:notifications WIT
-# packages and publishes them to GHCR as ghcr.io/cosmonic-labs/<namespace>/<package>.
+# Validates the cosmonic:compute, cosmonic:cron, cosmonic:kafka and
+# cosmonic:notifications WIT packages and publishes them to GHCR as
+# ghcr.io/cosmonic-labs/<namespace>/<package>.
 #
 # The version in each package's `package` declaration is the release version.
 # A merge to main that bumps it publishes that version. A change without a bump
@@ -61,6 +62,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - package: compute
+            id: cosmonic:compute
+            dir: wit/cosmonic-compute
           - package: cron
             id: cosmonic:cron
             dir: wit/cosmonic-cron
@@ -118,6 +122,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - package: compute
+            namespace: cosmonic
+            id: cosmonic:compute
           - package: cron
             namespace: cosmonic
             id: cosmonic:cron

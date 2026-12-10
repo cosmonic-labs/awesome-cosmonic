@@ -1,0 +1,38 @@
+package cosmonic:compute@0.0.2;
+
+interface commands {
+    use types.{session-id, compute-error};
+
+    /// The executable and each argument are Unicode text.
+    /// Unix callers passing native path or argument bytes must supply valid UTF-8.
+    record invocation {
+        /// Name or path of the program to run.
+        executable: string,
+        /// Arguments passed to the program, in order, excluding the executable.
+        args: list<string>,
+        /// Optional caller correlation ID for policy and audit records.
+        request-id: option<string>,
+    }
+
+    record completion {
+        /// A nonzero exit code is a successful run result.
+        /// Absent if the command terminated without an exit code.
+        exit-code: option<s32>,
+        /// One or both byte streams exceeded the provider's capture limit.
+        truncated: bool,
+    }
+
+    record output {
+        stdout: stream<u8>,
+        stderr: stream<u8>,
+        /// Resolves after both streams close, with the exit status or a provider error.
+        done: future<result<completion, compute-error>>,
+    }
+
+    /// Starts a command under the provider's time and output limits.
+    ///
+    /// Unknown, expired, deleted, or inaccessible session IDs yield denied.
+    /// Reads from the command's standard input immediately return end-of-file.
+    /// Drain stdout and stderr concurrently before awaiting done.
+    run: async func(target: session-id, command: invocation) -> result<output, compute-error>;
+}
