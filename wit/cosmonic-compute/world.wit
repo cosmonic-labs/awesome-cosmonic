@@ -1,0 +1,17 @@
+package cosmonic:compute@0.0.2;
+
+world client {
+    import types;
+    import metadata;
+    import control;
+    import snapshots;
+    import commands;
+}
+
+world provider {
+    export types;
+    export metadata;
+    export control;
+    export snapshots;
+    export commands;
+}

@@ -1,0 +1,54 @@
+package cosmonic:compute@0.0.2;
+
+interface metadata {
+    use types.{acquisition, compute-backend, compute-error, isolation};
+
+    /// A profile names a provider configuration for opening compute sessions.
+    /// The provider resolves the target and credentials when using that configuration.
+    record profile {
+        /// Pass this name to capabilities or request-session to select the environment.
+        name: string,
+        /// The acquisition mode the provider recommends for this profile.
+        preferred: acquisition,
+    }
+
+    /// A granted profile and the backend used to open its sessions.
+    record compute-profile {
+        name: string,
+        backend: compute-backend,
+        preferred: acquisition,
+        /// How far the backend keeps commands from the caller's machine.
+        isolation: isolation,
+    }
+
+    /// Lists only profiles available to the caller, with the default first.
+    /// An empty list means the caller has no available profiles.
+    list-profiles: async func() -> result<list<compute-profile>, get-profile-error>;
+
+    /// Profiles available to this workload, with one designated default.
+    record granted-profiles {
+        default-profile: profile,
+        additional-profiles: list<profile>,
+    }
+
+    /// The workload's compute grant as reported by profile discovery.
+    variant profile-grant {
+        no-grant,
+        granted(granted-profiles),
+    }
+
+    /// A failure to retrieve the workload's profile grant.
+    variant get-profile-error {
+        /// The provider cannot read its profile configuration right now.
+        unavailable(string),
+        /// Another lookup failure with an optional diagnostic message.
+        other(option<string>),
+    }
+
+    /// Reports whether the workload has a compute grant and which profiles it grants.
+    get-profiles: async func() -> result<profile-grant, get-profile-error>;
+
+    /// Returns the profile's acquisition modes if host policy permits this workload to inspect it.
+    /// Returns denied for both hidden and unknown profiles to avoid revealing their existence.
+    capabilities: async func(profile: string) -> result<list<acquisition>, compute-error>;
+}

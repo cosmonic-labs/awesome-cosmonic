@@ -1,0 +1,102 @@
+package cosmonic:compute@0.0.2;
+
+interface control {
+    use types.{session-id, acquisition, compute-backend, compute-error};
+
+    record session-metadata {
+        /// A short description of what the caller is using the session for.
+        purpose: option<string>,
+        /// Caller-defined text, which may contain custom JSON. The host stores it verbatim.
+        extra: option<string>,
+    }
+
+    record session-summary {
+        id: session-id,
+        profile: string,
+        /// The purpose supplied at creation, retained even after a purpose update.
+        created-for: option<string>,
+        metadata: session-metadata,
+    }
+
+    /// Selects one field to replace. A none payload clears the selected field.
+    variant session-metadata-update {
+        purpose(option<string>),
+        extra(option<string>),
+    }
+
+    /// Selects one of the caller's granted profiles for a new session.
+    variant profile-selector {
+        /// Open this exact profile name.
+        name(string),
+        /// Open the first granted profile with this backend in list-profiles order.
+        backend(compute-backend),
+        /// Open the caller's advertised default profile. An empty grant yields denied.
+        default,
+    }
+
+    record session-request-options {
+        selector: profile-selector,
+        /// Attach uses the configured target. Provision creates a fresh target.
+        mode: acquisition,
+        /// Upper bound in nanoseconds from session creation. Using the ID never extends it.
+        /// Omission uses the provider's finite default. Providers may enforce a shorter lifetime.
+        max-duration: option<u64>,
+        /// Initial metadata. Omitting the record leaves both fields unset.
+        metadata: option<session-metadata>,
+    }
+
+    /// Use the case to classify the failure. Messages explain what went wrong
+    /// and can suggest a next step for the caller.
+    variant request-session-error {
+        /// The workload has no grant for the named profile, or policy refused the request.
+        denied(option<string>),
+        /// The profile does not support the requested acquisition mode.
+        unsupported-mode(option<string>),
+        /// The provider or the requested target is unavailable.
+        unavailable(string),
+        /// The provider cannot confirm whether it created the target.
+        /// Retrying the request may provision a second target.
+        provision-outcome-unknown(string),
+        /// Another session acquisition failure with an optional diagnostic message.
+        other(option<string>),
+    }
+
+    /// Opens a session under the selected profile and records its name in the session summary.
+    /// Returns denied when the selector matches no granted profile.
+    request-session: async func(options: session-request-options) -> result<session-id, request-session-error>;
+
+    /// Controls which metadata fields the host includes in a session listing.
+    record list-sessions-options {
+        /// Include caller-defined extra text in each summary.
+        include-extra: bool,
+    }
+
+    /// Lists live sessions owned by this workload on this host under its current profile grants.
+    ///
+    /// Omitted options return summaries with metadata.extra set to none.
+    /// Set include-extra to read the stored value for each session.
+    list-sessions: async func(options: option<list-sessions-options>) -> result<list<session-summary>, compute-error>;
+
+    /// Reads a live session's current purpose and caller-defined text.
+    ///
+    /// Unknown, expired, deleted, or inaccessible IDs yield denied.
+    get-session-metadata: async func(target: session-id) -> result<session-metadata, compute-error>;
+
+    /// Atomically updates one metadata field of a live session.
+    ///
+    /// Unknown, expired, deleted, or inaccessible IDs yield denied.
+    update-session-metadata: async func(target: session-id, update: session-metadata-update) -> result<_, compute-error>;
+
+    variant delete-session-error {
+        denied(option<string>),
+        /// No live session with this ID is visible to the caller.
+        not-found,
+        unavailable(string),
+        other(option<string>),
+    }
+
+    /// Ends the session, invalidates its ID, and releases session-owned resources.
+    ///
+    /// Attached targets survive. Hidden and unknown IDs both yield not-found.
+    delete-session: async func(target: session-id) -> result<_, delete-session-error>;
+}
