@@ -101,7 +101,7 @@ The same seven patterns in Go, built with [componentize-go](https://github.com/b
 Interface packages published to GHCR, laid out as `ghcr.io/cosmonic-labs/<namespace>/<package>`. Call them from any component; resolve them with [`wit/wkg-registries.toml`](wit/wkg-registries.toml). Source lives in [`wit/`](wit/).
 
 - [cosmonic:agent](https://github.com/cosmonic-labs/agent-sdk/tree/main/wit/cosmonic-agent): An API for calling models, tools, and durable sessions without tying a component to one inference provider. Developed in [cosmonic-labs/agent-sdk](https://github.com/cosmonic-labs/agent-sdk).
-- [cosmonic:compute](wit/cosmonic-compute/): An API for opening sandboxed compute sessions from granted profiles and running commands in them, with session snapshots and restore. Used by [cosmo](https://github.com/cosmonic-labs/cosmo).
+- [cosmonic:compute](wit/cosmonic-compute/): An API for opening sandboxed compute sessions from granted profiles and running commands in them, with session snapshots and restore.
 - [cosmonic:cron](wit/cosmonic-cron/): An API for being called on crontab, interval and one-shot schedules, declared with a workload or registered at run time, with time spelled in `wasi:clocks@0.3.0` types.
 - [cosmonic:kafka](wit/cosmonic-kafka/): An API for publishing, consuming, and handling Kafka records through host-owned, binding-scoped clients, with optional transactions.
 - [cosmonic:notifications](wit/cosmonic-notifications/): Portable user notifications with caller-scoped response queues, actions, replies, and native futures and streams.
