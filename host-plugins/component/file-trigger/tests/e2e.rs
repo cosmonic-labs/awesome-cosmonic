@@ -580,6 +580,39 @@ fn files_trigger_the_way_the_contract_says() {
         "nested",
     );
     run.expect(
+        "read starts at an offset",
+        "/read?watch=tree&path=sub/n.txt&offset=2",
+        200,
+        "sted",
+    );
+    let past_end = run
+        .observer
+        .get("/read?watch=tree&path=sub/n.txt&offset=99");
+    run.check_or(
+        "an offset past the end reads nothing",
+        past_end == Some((200, String::new())),
+        || format!("{past_end:?}"),
+    );
+    // Several megabytes take many stream writes to cross from the plugin to
+    // the workload, so a read that only worked in one piece would show here.
+    let big: String = (0..300_000).map(|n| format!("line {n:06}\n")).collect();
+    write(&tree.join("sub/big.txt"), &big);
+    let read_big = run.observer.get("/read?watch=tree&path=sub/big.txt");
+    run.check_or(
+        "read streams a large file whole",
+        read_big
+            .as_ref()
+            .is_some_and(|(status, body)| *status == 200 && *body == big),
+        || {
+            format!(
+                "{:?}",
+                read_big
+                    .as_ref()
+                    .map(|(status, body)| (status, body.len(), big.len()))
+            )
+        },
+    );
+    run.expect(
         "stat describes a file",
         "/stat?watch=drop&path=existing.txt",
         200,

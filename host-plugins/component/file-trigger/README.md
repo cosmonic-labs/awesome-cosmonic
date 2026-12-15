@@ -26,9 +26,13 @@ impl handler::Guest for Component {
     async fn on_change(event: FileEvent) -> Result<(), HandlerError> {
         match event.change {
             Change::Created(_) | Change::Modified(_) => {
-                let bytes = reader::read(event.watch, event.path, 0, 65_536)
+                let retry = |err: ReadError| HandlerError::Retry(Some(format!("{err:?}")));
+                let (bytes, done) = reader::read(event.watch, event.path, 0)
                     .await
-                    .map_err(|err| HandlerError::Retry(Some(format!("{err:?}"))))?;
+                    .map_err(retry)?;
+                let bytes = bytes.collect().await;
+                // The stream ending alone does not mean every byte arrived.
+                done.await.map_err(retry)?;
                 // ...
             }
             Change::Deleted => {}

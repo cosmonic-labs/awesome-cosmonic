@@ -20,7 +20,7 @@
 //! - `GET /list?watch=W`          a line per file, `path<TAB>size`, then
 //!   `complete=true|false`
 //! - `GET /stat?watch=W&path=P`   `size=N`
-//! - `GET /read?watch=W&path=P`   the file's bytes
+//! - `GET /read?watch=W&path=P&offset=N`   the file's bytes from `N`, or 0
 //!
 //! A refused call answers 4xx or 5xx with the error case, such as
 //! `invalid-path: ...`.
@@ -51,22 +51,13 @@ macro_rules! say {
 
 struct Observer;
 
-/// Read a whole file through `reader`, in chunks.
-async fn read_all(watch: &str, path: &str) -> Result<Vec<u8>, ReadError> {
-    let mut out = Vec::new();
-    loop {
-        let chunk = reader::read(
-            watch.to_string(),
-            path.to_string(),
-            out.len() as u64,
-            65_536,
-        )
-        .await?;
-        if chunk.is_empty() {
-            return Ok(out);
-        }
-        out.extend_from_slice(&chunk);
-    }
+/// Read a file through `reader`, from `offset` to its end.
+async fn read_all(watch: &str, path: &str, offset: u64) -> Result<Vec<u8>, ReadError> {
+    let (bytes, done) = reader::read(watch.to_string(), path.to_string(), offset).await?;
+    let out = bytes.collect().await;
+    // The stream ending alone does not mean every byte arrived.
+    done.await?;
+    Ok(out)
 }
 
 /// Text safe for one log line.
@@ -100,7 +91,7 @@ impl HandlerGuest for Observer {
             event.attempt,
         );
         if size.is_some() {
-            match read_all(&event.watch, &event.path).await {
+            match read_all(&event.watch, &event.path, 0).await {
                 Ok(bytes) => say!(
                     "observer: read watch={} path={} bytes={} text={}",
                     event.watch,
@@ -141,6 +132,7 @@ impl HandlerGuest for Observer {
         let reason = match event.reason {
             ResyncReason::Started => "started",
             ResyncReason::Overflow => "overflow",
+            ResyncReason::Other(_) => "other",
         };
         say!(
             "observer: resync watch={} reason={reason} id={} attempt={}",
@@ -160,6 +152,9 @@ impl HttpGuest for Observer {
         let (path, query) = target.split_once('?').unwrap_or((&target, ""));
         let watch = param(query, "watch").unwrap_or_default();
         let file = param(query, "path").unwrap_or_default();
+        let offset = param(query, "offset")
+            .and_then(|offset| offset.parse().ok())
+            .unwrap_or(0);
         let result: Result<Vec<u8>, ReadError> = match (request.get_method(), path) {
             (Method::Get, "/list") => reader::list(watch).await.map(|listing| {
                 let mut body: String = listing
@@ -173,7 +168,7 @@ impl HttpGuest for Observer {
             (Method::Get, "/stat") => reader::stat(watch, file)
                 .await
                 .map(|info| format!("size={}\n", info.size).into_bytes()),
-            (Method::Get, "/read") => read_all(&watch, &file).await,
+            (Method::Get, "/read") => read_all(&watch, &file, offset).await,
             _ => return Ok(respond(404, b"not found\n".to_vec())),
         };
         Ok(match result {

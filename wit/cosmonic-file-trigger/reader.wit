@@ -14,6 +14,12 @@ package cosmonic:file-trigger@0.1.0;
 ///   regular file, matched by the watch's patterns, and in a subfolder only if
 ///   the watch is recursive.
 /// - Nothing can be written, moved or deleted.
+///
+/// A watch is named by a parameter, not by a labeled import per watch, because
+/// a workload's watches come from its binding rather than its type: the same
+/// component can be bound to different folders. The implementer checks the
+/// name against the caller's binding on every call and returns
+/// `unknown-watch` for any other.
 @since(version = 0.1.0)
 interface reader {
     @since(version = 0.1.0)
@@ -30,16 +36,20 @@ interface reader {
     @since(version = 0.1.0)
     stat: async func(watch: watch-name, path: string) -> result<file-info, read-error>;
 
-    /// Read up to `len` bytes of the file at `path` in `watch`, starting at
-    /// byte `offset`.
+    /// Read the file at `path` in `watch`, from byte `offset` to its end.
     ///
-    /// The result may hold fewer than `len` bytes; it is empty only when
-    /// `offset` is at or past the end of the file. Read from the new offset
-    /// until the result is empty to read the whole file.
+    /// The file is opened before this returns, so a path that cannot be read
+    /// is reported here. Its bytes then arrive on the stream, which ends at the
+    /// end of the file or at an error. The future resolves after the stream
+    /// ends: `ok` once every byte to the end of the file was sent, or an
+    /// error. A stream that ends is not proof of a complete read: await the
+    /// future.
     ///
-    /// Implementers may cap the bytes returned per call; at least 64 KiB are
-    /// returned whenever `len` and the file allow.
+    /// An `offset` at or past the end of the file gives an empty stream.
+    /// Dropping the stream stops the read. The bytes are read while the stream
+    /// runs, not copied first, so a file changed meanwhile may give a mix of
+    /// old and new contents; the change is delivered as its own event.
     @since(version = 0.1.0)
-    read: async func(watch: watch-name, path: string, offset: u64, len: u32)
-        -> result<list<u8>, read-error>;
+    read: async func(watch: watch-name, path: string, offset: u64)
+        -> result<tuple<stream<u8>, future<result<_, read-error>>>, read-error>;
 }

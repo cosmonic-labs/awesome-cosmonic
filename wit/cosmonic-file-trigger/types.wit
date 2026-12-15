@@ -33,6 +33,9 @@ interface types {
     ///
     /// The state last delivered is what the workload was last told about the
     /// path, or the state recorded when watching began.
+    ///
+    /// The set of cases is closed: a path either holds a file or does not, so
+    /// these three cover every difference, and no case will be added.
     @since(version = 0.1.0)
     variant change {
         /// The path holds a file, and the state last delivered had none.
@@ -69,7 +72,7 @@ interface types {
 
     /// Why the workload should compare its own records with the folder.
     @since(version = 0.1.0)
-    enum resync-reason {
+    variant resync-reason {
         /// Watching began with no record of what the workload was told before:
         /// the workload was bound, its binding changed the watch, or the
         /// implementer restarted.
@@ -82,6 +85,10 @@ interface types {
         /// are not reported. The next `overflow` comes only after the folder
         /// has fallen back under the limit and grown past it again.
         overflow,
+        /// A reason not listed here, with optional, unstable diagnostic text.
+        ///
+        /// Reconcile as for `started`.
+        other(option<string>),
     }
 
     /// A request to reconcile one watch, delivered to `handler.on-resync`.
@@ -98,6 +105,8 @@ interface types {
     }
 
     /// A handler failure indicating whether redelivery may succeed.
+    ///
+    /// Detail strings are diagnostic text, not stable, and must not be matched.
     @since(version = 0.1.0)
     variant handler-error {
         /// Request redelivery after a temporary failure, such as an unavailable
@@ -135,6 +144,8 @@ interface types {
     @since(version = 0.1.0)
     variant read-error {
         /// The caller has no `reader` grant.
+        ///
+        /// POSIX equivalent: EACCES.
         access-denied,
         /// The caller's binding declares no watch of this name.
         unknown-watch,
@@ -143,8 +154,12 @@ interface types {
         /// Paths outside the watch include those its patterns exclude, those in
         /// subfolders of a watch that is not recursive, and those that name a
         /// folder or a symbolic link.
+        ///
+        /// POSIX equivalents: EINVAL, EISDIR, ELOOP.
         invalid-path(string),
         /// Nothing the watch covers exists at the path now.
+        ///
+        /// POSIX equivalent: ENOENT.
         not-found,
         /// An unspecified failure with optional, unstable diagnostic text,
         /// which never contains a host path.

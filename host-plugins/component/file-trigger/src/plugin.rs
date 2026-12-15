@@ -45,6 +45,8 @@ use bindings::wasi::filesystem::types::{
 use bindings::wasi::random::random;
 use bindings::wasmcloud::host::identity;
 use bindings::wasmcloud::host::workload_call::Target;
+use bindings::wit_future;
+use wit_bindgen::{FutureReader, StreamReader};
 
 use crate::engine::{
     Body, Change, Completion, Dispatch, Engine, Fingerprint, Outcome, ReaderDenied, Reason, Scan,
@@ -58,9 +60,6 @@ const HANDLER: &str = "cosmonic:file-trigger/handler@0.1.0";
 /// Minimum loop sleep in nanoseconds, preventing rounding errors from causing a
 /// busy loop.
 const MIN_SLEEP: u64 = 1_000_000;
-
-/// The most bytes one `reader.read` call returns.
-const MAX_READ: u32 = 1024 * 1024;
 
 /// The longest line the plugin writes to its log, in characters.
 const MAX_LOG_LINE: usize = 512;
@@ -491,36 +490,21 @@ impl ReaderGuest for Plugin {
         watch: String,
         path: String,
         offset: u64,
-        len: u32,
-    ) -> Result<Vec<u8>, ReadError> {
+    ) -> Result<(StreamReader<u8>, FutureReader<Result<(), ReadError>>), ReadError> {
         let (spec, _) = reader_scope(&watch, Some(&path))?;
-        let (file, stat) = open_file(&spec, &path).await?;
-        let want = len.min(MAX_READ) as usize;
-        if want == 0 || offset >= stat.size {
-            return Ok(Vec::new());
-        }
-        let (mut bytes, result) = file.read_via_stream(offset);
-        let mut buf: Vec<u8> = Vec::with_capacity(want);
-        loop {
-            let (status, filled) = bytes.read(buf).await;
-            buf = filled;
-            match status {
-                wit_bindgen::StreamResult::Complete(_) if buf.len() < want => {
-                    buf.reserve_exact(want - buf.len());
-                }
-                wit_bindgen::StreamResult::Complete(_) => break,
-                wit_bindgen::StreamResult::Dropped | wit_bindgen::StreamResult::Cancelled => {
-                    // The stream ended: at end of file, or on an error the
-                    // future reports.
-                    drop(bytes);
-                    result.await.map_err(file_read_error)?;
-                    buf.truncate(want);
-                    return Ok(buf);
-                }
-            }
-        }
-        buf.truncate(want);
-        Ok(buf)
+        let (file, _) = open_file(&spec, &path).await?;
+        // The file's own stream is handed over as it is; only its completion
+        // needs its error translated.
+        let (bytes, done) = file.read_via_stream(offset);
+        let (outcome, result) =
+            wit_future::new(|| Err(ReadError::Other(Some("the read was abandoned".to_string()))));
+        wit_bindgen::spawn_local(async move {
+            let ended = done.await.map_err(file_read_error);
+            // The file stays open until its stream has ended.
+            drop(file);
+            let _ = outcome.write(ended).await;
+        });
+        Ok((bytes, result))
     }
 }
 
