@@ -1,0 +1,23 @@
+[package]
+name = "drop-notify"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "The basic file-trigger example: upload a file, get a browser notification."
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace: build it from this folder, not from the plugin's.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = { version = "0.60", features = ["async-spawn", "inter-task-wakeup"] }
+serde_json = "1"
+
+[profile.release]
+lto = true
+opt-level = "s"
+strip = true

@@ -1,0 +1,109 @@
+package cosmonic:watch@0.1.0;
+
+/// A folder the file trigger can look into, lent by the workload.
+///
+/// Host component plugins get no filesystem and no preopen, so the trigger
+/// cannot list a folder itself. The workload exports this interface over its
+/// own folder grant instead, as it exports `handler`, and the trigger calls it.
+/// The timer, the settle period, hashing, deduplication and retries stay in the
+/// trigger; this interface only answers "what is in this folder" and "give me
+/// these bytes".
+///
+/// ## Rules
+///
+/// - **Paths are relative to the workload's own grant.** They must not be
+///   absolute and must not contain `..`. The trigger builds them from the
+///   watch's `path` and the entry names `list` returned, joined with `/`, and
+///   the workload must refuse anything that would leave its grant with
+///   `access-denied`.
+/// - **The workload decides what each watch name maps to.** The trigger passes
+///   the `watch` it is working for with every call. The workload may map two
+///   watches to different grants, or ignore the name and serve one grant.
+/// - **Calls are read-only.** The trigger never asks the workload to write,
+///   move or delete anything.
+///
+/// A workload that has a `handler` export but no `source` export cannot be
+/// watched: `watcher.register` fails with `watch-error.other("no source
+/// export")`, and a declared watch stays unlistable and is logged as such.
+@since(version = 0.1.0)
+interface source {
+  @since(version = 0.1.0)
+  use types.{watch-name};
+
+  /// One item in a folder.
+  @since(version = 0.1.0)
+  record entry {
+    /// The item's name within the folder, never a path: no `/`, not empty.
+    name: string,
+    /// The size in bytes; meaningless for folders.
+    size: u64,
+    /// The last modification time in nanoseconds since the Unix epoch, or 0 if
+    /// unknown. The trigger compares it only with its own earlier values to
+    /// see that a file stopped changing.
+    modified-ns: u64,
+    /// `true` for a folder. The trigger ignores folders.
+    is-dir: bool,
+  }
+
+  /// Why a call could not be served.
+  @since(version = 0.1.0)
+  variant source-error {
+    /// The folder or file does not exist (any more).
+    not-found,
+    /// The path is outside the workload's grant, or the grant does not allow
+    /// the access. The trigger reports this to registrants as
+    /// `watch-error.access-denied`.
+    access-denied,
+    /// An unspecified failure with unstable diagnostic text, which the trigger
+    /// logs but does not match. It should not contain host paths.
+    other(string),
+  }
+
+  /// List the items directly inside `dir`, which is relative to the workload's
+  /// grant for `watch` (`.` is the grant itself). The listing is not
+  /// recursive, and the order is unspecified.
+  ///
+  /// The trigger keeps at most the first 10,000 entries it receives.
+  @since(version = 0.1.0)
+  %list: async func(watch: watch-name, dir: string) -> result<list<entry>, source-error>;
+
+  /// Read up to `len` bytes of the file at `path`, starting at byte `offset`.
+  /// `path` is relative to the workload's grant for `watch`.
+  ///
+  /// The result is shorter than `len` only at end of file, and is empty when
+  /// `offset` is at or past the end. A workload must not return a short read
+  /// for any other reason: the trigger takes it to mean the file ended.
+  @since(version = 0.1.0)
+  read: async func(watch: watch-name, path: string, offset: u64, len: u32) -> result<list<u8>, source-error>;
+
+  /// Return the state the trigger last saved for `watch` with `save-state`, or
+  /// `none` if there is none (a first start).
+  ///
+  /// The trigger has no storage of its own on every host, so the workload
+  /// keeps its state. The bytes are opaque to the workload: it must store and
+  /// return them unchanged and must not interpret them. They are at most 1 MiB.
+  /// The workload should keep them somewhere the watch does not list, for
+  /// example a dot-file in the watched folder, because names starting with `.`
+  /// are never delivered.
+  ///
+  /// The trigger calls this once for each watch, on its first poll and before
+  /// `startup-scan` decides anything. A failure is logged once per watch and is
+  /// not fatal: the trigger goes on as if there were no saved state.
+  @since(version = 0.1.0)
+  load-state: async func(watch: watch-name) -> result<option<list<u8>>, source-error>;
+
+  /// Keep `state` for `watch`, replacing what was kept before, so a later
+  /// `load-state` returns it, also after the workload or the host restarts.
+  ///
+  /// The bytes are opaque to the workload and at most 1 MiB. The workload
+  /// should keep them somewhere the watch does not list, for example a
+  /// dot-file (names starting with `.` are never delivered), and should
+  /// replace the old state atomically, for example by writing a temporary
+  /// file and renaming it.
+  ///
+  /// The trigger calls this at most once per poll, after a delivery succeeded.
+  /// A failure is logged once per watch and is not fatal: the state stays
+  /// unsaved and is offered again after the next successful delivery.
+  @since(version = 0.1.0)
+  save-state: async func(watch: watch-name, state: list<u8>) -> result<_, source-error>;
+}

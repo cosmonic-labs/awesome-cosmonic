@@ -1,0 +1,47 @@
+# drop-notify: the basic file-trigger example (see ../README.md).
+#
+# Replace __IMAGE__ with the pushed image and __INBOX_DIR__ with an absolute
+# host folder (it must exist), then apply. The file-trigger plugin must already
+# be installed in Desktop under the id `file-trigger`.
+apiVersion: runtime.wasmcloud.dev/v1alpha1
+kind: Workload
+metadata:
+  name: drop-notify
+  namespace: default
+  annotations:
+    "desktop.cosmonic.com/unsafe-allow-unsigned": "true"
+spec:
+  components:
+    - name: drop-notify
+      image: "__IMAGE__"
+      poolSize: 1
+      localResources:
+        allowedHosts: []
+        volumeMounts:
+          - name: inbox
+            mountPath: /inbox
+            readOnly: false
+  volumes:
+    - name: inbox
+      hostPath:
+        path: "__INBOX_DIR__"
+  hostInterfaces:
+    - namespace: wasi
+      package: http
+      interfaces: [handler]
+      config:
+        host: drop-notify.localhost
+    # `name:` routes the entry to the component plugin, not a built-in.
+    # `source` is listed because this workload exports it for the trigger.
+    - namespace: cosmonic
+      package: watch
+      version: "0.1.0"
+      name: file-trigger
+      interfaces: [handler, source]
+      config:
+        watch.inbox: "."
+        settle: 2s
+        poll-interval: 2s
+        # Remembered across restarts: handled files are skipped, the rest are
+        # redelivered (the trigger keeps its record through `source.save-state`).
+        startup-scan: "true"

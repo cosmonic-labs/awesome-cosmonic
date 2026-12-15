@@ -1,0 +1,22 @@
+[package]
+name = "drop-handler"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Test workload for the file-trigger plugin: records each cosmonic:watch event and serves them at GET /events."
+license = "Apache-2.0"
+publish = false
+
+# Not part of the plugin's package; build it from this folder.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = { version = "0.60", features = ["async-spawn", "inter-task-wakeup"] }
+
+[profile.release]
+lto = true
+opt-level = "s"
+strip = true

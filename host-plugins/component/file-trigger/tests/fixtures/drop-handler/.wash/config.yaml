@@ -1,0 +1,26 @@
+# wash v2 project configuration.
+version: "0.1.0"
+build:
+  command: cargo build --target wasm32-wasip2 --release
+  component_path: target/wasm32-wasip2/release/drop_handler.wasm
+
+dev:
+  address: 127.0.0.1:8787
+  # Loads the plugin from where its own `wash build` leaves it, three
+  # directories up. Needs a wash built with the `host-component-plugins`
+  # feature.
+  plugins:
+    - id: file-trigger
+      file: ../../../target/wasm32-wasip2/release/file_trigger.wasm
+  # `handler` lets the plugin call this component. `config` declares one watch.
+  host_interfaces:
+    - namespace: cosmonic
+      package: watch
+      version: "0.1.0"
+      interfaces: [handler]
+      config:
+        watch.inbox: inbox
+        pattern.inbox: "*.pdf"
+        settle: 2s
+        poll-interval: 1s
+        startup-scan: "true"

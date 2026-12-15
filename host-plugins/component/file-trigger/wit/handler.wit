@@ -1,0 +1,45 @@
+package cosmonic:watch@0.1.0;
+
+/// Handle files that landed in a watched folder.
+///
+/// The workload exports this interface for the file trigger to call, so it needs
+/// no timer, polling loop or instance between events.
+///
+/// ## Delivery rules
+///
+/// - **One event per file at a time per watch**: while an event for a path is
+///   being handled or waiting to be retried, no second event for that path and
+///   watch is delivered. A change to the file during that time is picked up
+///   after the handler returns.
+/// - **Settle first**: a file is delivered only after its size (and
+///   modification time) has stayed unchanged for the `settle` period, so a file
+///   still being written is not delivered early. Delivery can lag a file's
+///   arrival by up to `settle` plus one `poll-interval`.
+/// - **Content hash**: the event `id` is the hash of the file's content. It is
+///   the same on every retry. A hash already handled successfully for the same
+///   watch is not delivered again, including after a restart with
+///   `startup-scan` and for copies of the same content under other names.
+/// - **Paths are relative** to the granted folder. What happens to the file
+///   after the handler returns is up to the workload; moving or deleting it is
+///   fine.
+/// - **Retries**: `retry` requests redelivery after `retry.backoff`, doubling
+///   each time, up to `retry.max-attempts` deliveries including the first.
+///   `attempt` counts them. `failed` and `other` stop retrying. A failed file is
+///   not delivered again until its content changes.
+/// - **Missed events**: `missed` counts events given up for this watch since the
+///   previous delivery (retries that ran out of attempts, or were replaced
+///   because the file changed or vanished).
+/// - **At-least-once**: a call that fails to complete is treated like `other`.
+///   Use `id` to deduplicate.
+@since(version = 0.1.0)
+interface handler {
+  @since(version = 0.1.0)
+  use types.{file-event, handler-error};
+
+  /// Handle one file, returning `ok` on success.
+  ///
+  /// Errors do not cancel the watch. Error details are diagnostic text and must
+  /// not be matched.
+  @since(version = 0.1.0)
+  on-file: async func(event: file-event) -> result<_, handler-error>;
+}

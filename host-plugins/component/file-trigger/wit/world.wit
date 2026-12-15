@@ -1,0 +1,124 @@
+package cosmonic:watch@0.1.0;
+
+/// A workload that handles deployment-time watches without permission to add,
+/// change, or remove them.
+@since(version = 0.1.0)
+world handler-only {
+  @since(version = 0.1.0)
+  import types;
+
+  @since(version = 0.1.0)
+  export handler;
+}
+
+/// A workload that manages its own watches through `watcher` and handles both
+/// registered and declared watches through `handler`.
+@since(version = 0.1.0)
+world client {
+  @since(version = 0.1.0)
+  import types;
+  @since(version = 0.1.0)
+  import watcher;
+
+  @since(version = 0.1.0)
+  export handler;
+}
+
+/// A workload that lends its folder to the file trigger: it exports `handler`
+/// to receive events and `source` to let the trigger list and read the folder
+/// it granted itself. This is the world for users of the trigger.
+@since(version = 0.1.0)
+world workload {
+  @since(version = 0.1.0)
+  import types;
+
+  @since(version = 0.1.0)
+  export handler;
+  @since(version = 0.1.0)
+  export source;
+}
+
+/// The file trigger implemented as a wasmCloud host component plugin.
+///
+/// One plugin serves all host workloads, isolates watches by workload identity,
+/// polls folders on a timer (WASI gives components no file-change
+/// notifications), and calls each owner's `handler`.
+///
+/// Desktop host plugins get no environment and no filesystem preopen, so the
+/// plugin never touches a folder itself: it lists and reads through the owner's
+/// `source` export. A workload with a `handler` but no `source` cannot be
+/// watched (`watch-error.other("no source export")`).
+///
+/// ## Declaring watches with a binding
+///
+/// ```yaml
+/// hostInterfaces:
+///   - namespace: cosmonic
+///     package: watch
+///     version: "0.1.0"
+///     interfaces: [handler, source]
+///     config:
+///       watch.inbox: incoming
+///       pattern.inbox: "*.pdf,*.jpg"
+///       poll-interval: 2s
+///       settle: 2s
+/// ```
+///
+/// The schema is closed: an unknown key or an invalid value fails the bind.
+///
+/// | key | default | meaning |
+/// |---|---|---|
+/// | `watch.<name>` | none | a folder in the workload's own grant, served by its `source`; relative, no `..` |
+/// | `pattern.<name>` | `*` | comma-separated file-name globs for that watch |
+/// | `poll-interval` | `2s` | time between folder checks (minimum `100ms`) |
+/// | `settle` | `2s` | a file's size must stay unchanged this long before delivery |
+/// | `max-file-size` | `64MiB` | larger files are ignored until they change |
+/// | `startup-scan` | `true` | deliver files already present at start |
+/// | `max-registrations` | `8` | watches components may register, excluding declared |
+/// | `retry.max-attempts` | `5` | deliveries per event, including the first |
+/// | `retry.backoff` | `1s` | first retry delay, doubling each time |
+///
+/// Durations are `500ms`, `2s`, `1m` or `1h`. Sizes are `512KiB`, `10MB` or a
+/// plain byte count. Bindings that declare watches or grant `watcher` must also
+/// list `handler`, and the workload must export `source` and list it too.
+///
+/// ## What a declared watch guarantees
+///
+/// Declared watches are restored from the binding on every bind and removed on
+/// unbind. Registered watches live in plugin memory unless the provider
+/// documents persistence.
+@since(version = 0.1.0)
+world host-plugin {
+  @since(version = 0.1.0)
+  import types;
+  /// Call the workload's exported handler.
+  @since(version = 0.1.0)
+  import handler;
+  /// Call the workload's exported source to list and read its folder.
+  @since(version = 0.1.0)
+  import source;
+  @since(version = 0.1.0)
+  import wasmcloud:host/types@0.1.3;
+  /// Select the workload that receives an event.
+  @since(version = 0.1.0)
+  import wasmcloud:host/workload-call@0.1.3;
+  /// Identify the caller of `watcher` to isolate each workload's watches.
+  @since(version = 0.1.0)
+  import wasmcloud:host/identity@0.1.3;
+  /// Measure poll intervals, settle periods and retry delays.
+  @since(version = 0.1.0)
+  import wasi:clocks/monotonic-clock@0.3.0;
+
+  /// Export shared types from the host, so workloads need not provide them.
+  @since(version = 0.1.0)
+  export types;
+  @since(version = 0.1.0)
+  export watcher;
+  /// Load declared watches on workload bind and remove all of the workload's
+  /// watches on unbind.
+  @since(version = 0.1.0)
+  export wasmcloud:host/workload-lifecycle@0.1.3;
+  /// Run the loop that polls folders and dispatches events.
+  @since(version = 0.1.0)
+  export wasi:cli/run@0.3.0;
+}

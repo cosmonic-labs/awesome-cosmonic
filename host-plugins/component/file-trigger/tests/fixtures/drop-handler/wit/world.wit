@@ -1,0 +1,13 @@
+package cosmonic-plugins:drop-handler;
+
+// `cosmonic:watch/handler-only` (handle file events, no right to add watches),
+// plus an HTTP front so a test can read back what was delivered.
+//
+// The `cosmonic:watch` package itself is read from the repository's `wit/`
+// folder: `src/lib.rs` passes both folders to `wit_bindgen::generate!`, so
+// nothing is copied here.
+world drop-handler {
+    include cosmonic:watch/handler-only@0.1.0;
+
+    export wasi:http/handler@0.3.0;
+}
