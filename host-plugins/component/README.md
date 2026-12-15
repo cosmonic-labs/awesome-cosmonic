@@ -14,3 +14,7 @@ for requirements.
   fixed intervals, and once at a chosen time. CI publishes tested builds to
   `ghcr.io/cosmonic-labs/host-plugins/cron-scheduler` with `latest` and
   `sha-<first 12 commit characters>` tags.
+- [`file-trigger`](file-trigger/): Calls a workload when a file lands in a
+  folder the workload was granted, polling through the workload's own
+  `source` export, with settle, content-hash dedupe and retries. Experimental;
+  no published image yet.

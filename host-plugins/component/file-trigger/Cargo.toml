@@ -1,0 +1,39 @@
+[package]
+name = "file-trigger"
+version = "0.1.0"
+edition = "2024"
+# Edition 2024 needs 1.85; the async wit-bindgen features below need 1.88.
+rust-version = "1.97"
+description = "Standalone file trigger for wasmCloud/Cosmonic: calls a workload when a file lands in a watched folder (cosmonic:watch)"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+# `cdylib` is the component. `rlib` is there so `cargo test` can link the pure
+# logic (spec, engine) into a native test binary.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Content hash for the event `id`. Pure Rust, builds for wasm32-wasip2 and
+# natively, so it is not target-gated. Version as pinned by the 0.10 line.
+sha2 = { version = "0.10", default-features = false }
+
+# The bindings and the dispatch loop exist only in the component. Keeping them
+# out of a native build is what lets `cargo test` run the pure logic on the
+# host (same arrangement as cron-scheduler).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+# 0.60+ is required: every function a host component plugin serves or calls is
+# an `async func`, and earlier releases encode those names in a form current
+# wit-component rejects.
+wit-bindgen = { version = "0.60", features = ["async-spawn", "inter-task-wakeup"] }
+
+[lints.rust]
+# `deny`, not `forbid`: the generated bindings in src/plugin.rs carry a scoped
+# `#![allow(unsafe_code)]`, which `forbid` would turn into a hard error.
+unsafe_code = "deny"
+
+[profile.release]
+lto = true
+opt-level = "s"
+strip = true

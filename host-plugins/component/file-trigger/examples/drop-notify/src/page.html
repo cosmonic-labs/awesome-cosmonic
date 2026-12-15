@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>drop-notify</title>
+<style>
+  body { font: 16px system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; color: #222; }
+  h1 { font-size: 1.4rem; }
+  .row { display: flex; gap: .5rem; align-items: center; }
+  button { font: inherit; padding: .35rem .8rem; cursor: pointer; }
+  #status { color: #666; min-height: 1.4em; margin: .5rem 0; }
+  .card { border: 1px solid #38c; border-left-width: 6px; border-radius: 4px; padding: .6rem .9rem; margin: .8rem 0; background: #f4f9ff; }
+  .card p { margin: .15rem 0; }
+  .card .buttons { margin-top: .5rem; display: flex; gap: .5rem; }
+  ul { padding: 0; list-style: none; }
+  li { padding: .3rem 0; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; }
+  li small { color: #666; }
+  .deleted { text-decoration: line-through; color: #999; }
+</style>
+</head>
+<body>
+<h1>drop-notify</h1>
+<div class="row">
+  <input type="file" id="file">
+  <button id="upload">Upload</button>
+</div>
+<div id="status"></div>
+<div id="cards"></div>
+<h2>Received files</h2>
+<ul id="list"><li><small>Nothing yet.</small></li></ul>
+<script>
+"use strict";
+let after = 0;           // highest event number seen
+let first = true;        // the first poll is history: listed, but no prompt
+const deleted = new Set(); // names deleted from this page
+const events = [];       // the last 100 events, oldest first
+const $ = (id) => document.getElementById(id);
+
+function say(text) { $("status").textContent = text; }
+
+function human(n) {
+  if (n < 1024) return n + " B";
+  if (n < 1048576) return (n / 1024).toFixed(1) + " KiB";
+  return (n / 1048576).toFixed(1) + " MiB";
+}
+
+function line(text) { const p = document.createElement("p"); p.textContent = text; return p; }
+
+function button(label, onclick) {
+  const b = document.createElement("button");
+  b.textContent = label;
+  b.onclick = onclick;
+  return b;
+}
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || res.statusText);
+  return body;
+}
+
+async function remove(name, card) {
+  try {
+    await api("/delete?name=" + encodeURIComponent(name), { method: "POST" });
+    deleted.add(name);
+    card.remove();
+    render();
+    say("Deleted " + name + " from /inbox.");
+  } catch (err) { say("Delete failed: " + err.message); }
+}
+
+// The prompt: an in-page card with messages and two buttons.
+function prompt(e) {
+  const card = document.createElement("div");
+  card.className = "card";
+  card.append(
+    line("Received " + e.name + " (" + human(e.size) + ")"),
+    line("Content hash " + e.id.replace(/^sha256:/, "").slice(0, 12)),
+    line("Delivery attempt " + e.attempt));
+  const buttons = document.createElement("div");
+  buttons.className = "buttons";
+  buttons.append(
+    button("Keep", () => card.remove()),
+    button("Delete", () => remove(e.name, card)));
+  card.append(buttons);
+  $("cards").prepend(card);
+}
+
+function notify(e) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  new Notification("File received: " + e.name, { body: human(e.size) });
+}
+
+function render() {
+  const list = $("list");
+  list.replaceChildren();
+  if (!events.length) {
+    const li = document.createElement("li");
+    li.innerHTML = "<small>Nothing yet.</small>";
+    list.append(li);
+    return;
+  }
+  for (const e of events.slice().reverse()) {
+    const li = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = e.name;
+    if (deleted.has(e.name)) name.className = "deleted";
+    const info = document.createElement("small");
+    info.textContent = human(e.size) + " \u00b7 " + new Date(e.received_ms).toLocaleTimeString();
+    li.append(name, info);
+    list.append(li);
+  }
+}
+
+async function poll() {
+  try {
+    const body = await api("/events?after=" + after);
+    for (const e of body.events) {
+      after = Math.max(after, e.seq);
+      events.push(e);
+      if (events.length > 100) events.shift();
+      deleted.delete(e.name); // delivered again: the file is back
+      if (!first) { notify(e); prompt(e); }
+    }
+    first = false;
+    render();
+  } catch (err) { say("Cannot read events: " + err.message); }
+}
+
+$("upload").onclick = async () => {
+  const file = $("file").files[0];
+  if (!file) { say("Choose a file first."); return; }
+  say("Uploading " + file.name + "...");
+  try {
+    await api("/upload?name=" + encodeURIComponent(file.name), { method: "POST", body: file });
+    say("Uploaded " + file.name + ". The trigger delivers it once it has settled (a few seconds).");
+  } catch (err) { say("Upload failed: " + err.message); }
+};
+
+if ("Notification" in window && Notification.permission === "default") {
+  Notification.requestPermission();
+}
+poll();
+setInterval(poll, 2000);
+</script>
+</body>
+</html>

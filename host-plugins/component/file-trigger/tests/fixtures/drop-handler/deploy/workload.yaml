@@ -1,0 +1,54 @@
+# Test workload for the file-trigger plugin (tests/fixtures/drop-handler).
+#
+# Build:   cd tests/fixtures/drop-handler && wash build
+# Deploy:  push the component, replace __IMAGE__, __DROP_DIR__ and __STATE_DIR__
+#          (absolute host paths), then apply. The plugin must already be
+#          installed under the id `file-trigger`.
+# Try:     cp some.pdf <DROP_DIR>/inbox/ ; after ~3 s
+#          curl http://drop-handler.localhost:8200/events
+apiVersion: runtime.wasmcloud.dev/v1alpha1
+kind: Workload
+metadata:
+  name: drop-handler
+  namespace: default
+  annotations:
+    "desktop.cosmonic.com/unsafe-allow-unsigned": "true"
+spec:
+  components:
+    - name: drop-handler
+      image: "__IMAGE__"
+      poolSize: 1
+      localResources:
+        allowedHosts: []
+        volumeMounts:
+          - name: drop
+            mountPath: /drop
+            readOnly: true
+          - name: state
+            mountPath: /state
+            readOnly: false
+  volumes:
+    - name: drop
+      hostPath:
+        path: "__DROP_DIR__"
+    - name: state
+      hostPath:
+        path: "__STATE_DIR__"
+  hostInterfaces:
+    - namespace: wasi
+      package: http
+      interfaces: [handler]
+      config:
+        host: drop-handler.localhost
+    # `name:` routes the entry to the component plugin, not a built-in.
+    - namespace: cosmonic
+      package: watch
+      version: "0.1.0"
+      name: file-trigger
+      interfaces: [handler]
+      config:
+        watch.inbox: inbox
+        pattern.inbox: "*.pdf"
+        settle: 2s
+        poll-interval: 1s
+        startup-scan: "true"

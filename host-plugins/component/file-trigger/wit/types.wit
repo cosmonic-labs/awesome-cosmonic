@@ -1,0 +1,105 @@
+package cosmonic:watch@0.1.0;
+
+/// Types shared by `watcher` and `handler`.
+@since(version = 0.1.0)
+interface types {
+  /// A workload-local watch name of 1 to 64 ASCII letters, digits, `-`, `_`, or
+  /// `.`, used to identify the watch that produced an event.
+  @since(version = 0.1.0)
+  type watch-name = string;
+
+  /// What to watch: a folder and the file-name globs that select files in it.
+  @since(version = 0.1.0)
+  record watch-spec {
+    /// A folder inside the workload's own grant, relative to it, as served by
+    /// the workload's `source` export. It must not be absolute and must not
+    /// contain `..`.
+    path: string,
+    /// Globs matched against the file name (not the path), such as `*.pdf`.
+    /// `*` and `?` are supported; matching ignores ASCII case. An empty list
+    /// means every file (`*`).
+    patterns: list<string>,
+  }
+
+  /// A watch held for the caller's workload.
+  @since(version = 0.1.0)
+  record registration {
+    name: watch-name,
+    spec: watch-spec,
+    /// `true` for a watch declared in the workload's binding; `false` for one
+    /// created with `watcher.register`.
+    ///
+    /// Components can view and handle declared watches but cannot replace or
+    /// remove them.
+    declared: bool,
+  }
+
+  /// A file that is ready to be handled, delivered to `handler.on-file`.
+  @since(version = 0.1.0)
+  record file-event {
+    /// An opaque idempotency key: the hash of the file's content. It is the same
+    /// on every retry of this event, and the same for any file with the same
+    /// content. Do not parse it.
+    id: string,
+    /// The watch that produced the event.
+    watch: watch-name,
+    /// The file's path relative to the granted folder, never a host path.
+    path: string,
+    /// The file's size in bytes when it was hashed.
+    size: u64,
+    /// The delivery attempt, starting at 1 and increasing with each redelivery
+    /// requested by `retry`.
+    attempt: u32,
+    /// Events for this watch that were given up since the previous delivery:
+    /// retries that ran out of attempts or were replaced because the file
+    /// changed or disappeared.
+    ///
+    /// The count is a lower bound: it may be lost across restarts. Handlers that
+    /// do not care about gaps can ignore it.
+    missed: u32,
+  }
+
+  /// A handler failure indicating whether redelivery may succeed.
+  @since(version = 0.1.0)
+  variant handler-error {
+    /// Request redelivery after a temporary failure, such as an unavailable
+    /// dependency or an exhausted quota.
+    ///
+    /// Retries wait for `retry.backoff`, doubling each time, and stop after
+    /// `retry.max-attempts` deliveries. A file given up this way counts in the
+    /// next delivery's `missed`.
+    retry(string),
+    /// Stop retrying this event. The file is not delivered again until its
+    /// content changes.
+    failed(string),
+    /// An unspecified failure, treated as `failed`.
+    ///
+    /// A call that cannot complete because of a trap, deadline, or the workload
+    /// stopping mid-call is treated the same way.
+    other(string),
+  }
+
+  /// Why a watch could not be registered, removed or listed.
+  @since(version = 0.1.0)
+  variant watch-error {
+    /// An empty, oversized, or invalid watch name, with diagnostic details.
+    invalid-name(string),
+    /// An invalid watch spec (absolute path, `..`, bad pattern), with
+    /// diagnostic details.
+    invalid-spec(string),
+    /// The caller lacks a watch grant, the workload's `source` reports the
+    /// folder as `access-denied` (outside its own grant), or it tried to change
+    /// a declared watch.
+    access-denied,
+    /// The registration limit (`max-registrations`) is reached.
+    limit-exceeded,
+    /// The caller's workload has no `handler` export to receive events.
+    no-handler,
+    /// An unspecified failure with unstable diagnostic text.
+    ///
+    /// `register` also returns `other("no source export")` when the caller's
+    /// workload has a `handler` export but no `source` export, so the trigger
+    /// has no way to see its folder.
+    other(string),
+  }
+}

@@ -1,0 +1,40 @@
+package cosmonic:watch@0.1.0;
+
+/// Manage watches for the caller's workload.
+///
+/// Each event calls the `handler` export of the workload that registered the
+/// watch. The caller cannot watch on behalf of other workloads or choose a
+/// different export.
+///
+/// Import `watcher` for watches created at run time; workloads with only
+/// deployment-time watches need only export `handler`.
+///
+/// ## Registration lifetime
+///
+/// The implementer stores registrations by name, so they outlive component
+/// instances. They end when the caller unregisters them, when a change to the
+/// workload's grant no longer permits them, or when the workload stops.
+/// Persistence across implementer restarts is implementation-defined; use `list`
+/// to check existing watches and register missing ones again on every startup.
+@since(version = 0.1.0)
+interface watcher {
+  @since(version = 0.1.0)
+  use types.{watch-name, watch-spec, registration, watch-error};
+
+  /// Register `spec` under `name` for the caller's workload.
+  ///
+  /// Registering an identical spec keeps the watch's state, so components can
+  /// register on every startup. Replacing a spec takes effect at the next poll.
+  /// The implementer validates the spec before returning `ok`.
+  @since(version = 0.1.0)
+  register: async func(name: watch-name, spec: watch-spec) -> result<_, watch-error>;
+
+  /// Remove the caller's registration for `name`, succeeding if it is already
+  /// absent. A running handler may finish but is not retried.
+  @since(version = 0.1.0)
+  unregister: async func(name: watch-name) -> result<_, watch-error>;
+
+  /// List the caller's registered and declared watches.
+  @since(version = 0.1.0)
+  %list: async func() -> result<list<registration>, watch-error>;
+}
