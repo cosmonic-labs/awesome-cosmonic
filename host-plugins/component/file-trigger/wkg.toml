@@ -1,0 +1,6 @@
+# `cosmonic:file-trigger` is read from this repository rather than the
+# registry, so the plugin always builds against the interface beside it. Its
+# own dependencies (`wasi:filesystem`, `wasi:clocks`, `wasi:cli`,
+# `wasmcloud:host`) still come from their registries, pinned by `wkg.lock`.
+[overrides]
+"cosmonic:file-trigger" = { path = "../../../wit/cosmonic-file-trigger" }

@@ -1,0 +1,4 @@
+target/
+wit/deps/
+# The folder mounted into the plugin; the end-to-end test fills it.
+inbox/

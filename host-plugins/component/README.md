@@ -14,3 +14,7 @@ for requirements.
   fixed intervals, and once at a chosen time. CI publishes tested builds to
   `ghcr.io/cosmonic-labs/host-plugins/cron-scheduler` with `latest` and
   `sha-<first 12 commit characters>` tags.
+- [`file-trigger`](file-trigger/): Calls workloads when files in a watched
+  folder are created, modified or deleted, and lets them read those files. CI
+  publishes tested builds to `ghcr.io/cosmonic-labs/host-plugins/file-trigger`
+  with `latest` and `sha-<first 12 commit characters>` tags.

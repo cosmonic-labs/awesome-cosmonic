@@ -1,0 +1,40 @@
+# wash v2 project configuration.
+version: "0.1.0"
+build:
+  command: cargo build --target wasm32-wasip2 --release
+  component_path: target/wasm32-wasip2/release/observer.wasm
+
+dev:
+  address: 127.0.0.1:8788
+  # Loads the plugin from where `wash build` leaves it, three directories up,
+  # with ./inbox mounted at /inbox. The mount is read-only: the plugin only
+  # observes and reads. Needs a wash built with the `host-component-plugins`
+  # feature, v2.12.2 or later for plugin volumes.
+  plugins:
+    - id: file-trigger
+      file: ../../../target/wasm32-wasip2/release/file_trigger.wasm
+      volumes:
+        - name: inbox
+          hostPath:
+            path: ./inbox
+      volumeMounts:
+        - name: inbox
+          mountPath: /inbox
+          readOnly: true
+  # The workload's grant. `handler` lets the plugin call this component;
+  # `reader` lets the component read what it watches. `config` declares two
+  # watches and fast timings for the test.
+  host_interfaces:
+    - namespace: cosmonic
+      package: file-trigger
+      version: "0.1.0"
+      interfaces: [handler, reader]
+      config:
+        watch.drop: /inbox/drop
+        watch.tree: /inbox/tree
+        recursive.tree: "true"
+        include.tree: "*.txt"
+        poll-interval: 200ms
+        settle: 400ms
+        retry.backoff: 200ms
+        handler-timeout: 4s
