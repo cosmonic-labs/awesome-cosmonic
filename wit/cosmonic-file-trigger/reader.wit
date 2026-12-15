@@ -1,0 +1,45 @@
+package cosmonic:file-trigger@0.1.0;
+
+/// Read the files the caller's watches cover.
+///
+/// The folders a workload watches are not otherwise readable by it: the
+/// implementer holds them, and this interface is the workload's only access.
+/// Each call reads the folder as it is now, which may differ from the last
+/// event delivered for a path.
+///
+/// Access is scoped by watch:
+///
+/// - The caller can name only watches declared in its own binding.
+/// - A path is readable only if the watch would deliver events for it: a
+///   regular file, matched by the watch's patterns, and in a subfolder only if
+///   the watch is recursive.
+/// - Nothing can be written, moved or deleted.
+@since(version = 0.1.0)
+interface reader {
+    @since(version = 0.1.0)
+    use types.{watch-name, file-info, listing, read-error};
+
+    /// List the files `watch` covers now.
+    ///
+    /// The listing holds at most the binding's `max-entries` files, and says
+    /// when it holds fewer than the folder does.
+    @since(version = 0.1.0)
+    %list: async func(watch: watch-name) -> result<listing, read-error>;
+
+    /// Describe the file at `path` in `watch` now.
+    @since(version = 0.1.0)
+    stat: async func(watch: watch-name, path: string) -> result<file-info, read-error>;
+
+    /// Read up to `len` bytes of the file at `path` in `watch`, starting at
+    /// byte `offset`.
+    ///
+    /// The result may hold fewer than `len` bytes; it is empty only when
+    /// `offset` is at or past the end of the file. Read from the new offset
+    /// until the result is empty to read the whole file.
+    ///
+    /// Implementers may cap the bytes returned per call; at least 64 KiB are
+    /// returned whenever `len` and the file allow.
+    @since(version = 0.1.0)
+    read: async func(watch: watch-name, path: string, offset: u64, len: u32)
+        -> result<list<u8>, read-error>;
+}

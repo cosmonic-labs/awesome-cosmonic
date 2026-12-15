@@ -1,0 +1,12 @@
+package cosmonic-plugins:observer;
+
+// `cosmonic:file-trigger/watched-reader` (handle events, read the watched
+// files), plus an HTTP front so a test can call `reader` directly, and a
+// monotonic clock so one handler can run long on purpose.
+world observer {
+    include cosmonic:file-trigger/watched-reader@0.1.0;
+
+    import wasi:clocks/monotonic-clock@0.3.0;
+
+    export wasi:http/handler@0.3.0;
+}

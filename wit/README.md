@@ -11,6 +11,7 @@ arrive on a future or stream.
 | --- | --- |
 | [`cosmonic:agent`](https://github.com/cosmonic-labs/agent-sdk/tree/main/wit/cosmonic-agent) 0.4.2 | Developed in [cosmonic-labs/agent-sdk](https://github.com/cosmonic-labs/agent-sdk). An API for calling models, tools, and durable sessions without tying a component to one inference provider. |
 | [`cosmonic:cron`](cosmonic-cron/world.wit) 0.1.0 | An API for being called on crontab, interval and one-shot schedules, declared with a workload or registered at run time, with time spelled in `wasi:clocks@0.3.0` types. |
+| [`cosmonic:file-trigger`](cosmonic-file-trigger/world.wit) 0.1.0 | An API for being called when files in a watched folder are created, modified or deleted, with settled, coalesced, per-path events, a resync signal when the plugin cannot account for what happened, and scoped reads of the watched files. |
 | [`cosmonic:kafka`](cosmonic-kafka/world.wit) 0.5.1 | An API for publishing, consuming, and handling Kafka records through host-owned, binding-scoped clients, with optional transactions. |
 | [`cosmonic:notifications`](cosmonic-notifications/world.wit) 0.3.0 | Portable user notifications with caller-scoped response queues, actions, replies, and native futures and streams. |
 
@@ -90,7 +91,8 @@ agent -> authorized model aliases + chat + tools + session
 ```
 
 `cosmonic:kafka` imports `wasi:cli` and `wasmcloud:host`, `cosmonic:cron`
-imports those, `wasi:clocks`, and `wasi:random`, while `cosmonic:agent` and
+imports those, `wasi:clocks`, and `wasi:random`, `cosmonic:file-trigger` imports
+those and `wasi:filesystem`, while `cosmonic:agent` and
 `cosmonic:notifications` import `wasi:clocks` for `duration`. Each package's
 `wkg.lock` pins them by digest. The build script fetches them and checks the
 lock still reproduces:
@@ -99,6 +101,7 @@ lock still reproduces:
 node .github/scripts/wit/build.mjs wit/cosmonic-notifications cosmonic:notifications
 node .github/scripts/wit/build.mjs wit/cosmonic-kafka kafka
 node .github/scripts/wit/build.mjs wit/cosmonic-cron cosmonic:cron
+node .github/scripts/wit/build.mjs wit/cosmonic-file-trigger cosmonic:file-trigger
 ```
 
 ## Scheduling worlds
@@ -112,6 +115,20 @@ node .github/scripts/wit/build.mjs wit/cosmonic-cron cosmonic:cron
 A workload whose schedules are known at deploy time declares them in its
 binding and implements `scheduled-handler`. One that decides at run time
 implements `scheduler-client`. [`cron-scheduler`](../host-plugins/component/cron-scheduler/)
+implements `host-plugin`.
+
+## File trigger worlds
+
+| World | Imports | Exports |
+| --- | --- | --- |
+| `watched` | None | `handler` |
+| `watched-reader` | `reader` | `handler` |
+| `host-plugin` | `handler`, `wasi:filesystem`, `wasi:clocks`, `wasi:random`, `wasmcloud:host` | `types`, `reader`, `wasi:cli/run`, `wasmcloud:host/workload-lifecycle` |
+
+A workload declares the folders it watches in its binding and implements
+`watched`, or `watched-reader` to read the files it is told about. Files are
+read through the plugin because a host does not let a workload mount a folder a
+plugin mounts. [`file-trigger`](../host-plugins/component/file-trigger/)
 implements `host-plugin`.
 
 ## Notification worlds

@@ -1,0 +1,67 @@
+package cosmonic:file-trigger@0.1.0;
+
+/// Handle changes to files in watched folders.
+///
+/// The workload exports this interface for the implementer to call when a file
+/// it watches is created, modified or deleted, so it needs no timer, polling
+/// loop or instance between changes.
+///
+/// ## Events describe state, not operations
+///
+/// An event says how a path differs now from the state last delivered for it,
+/// not which operations produced the difference. Changes made between
+/// observations, or while the path waits to settle, combine into one event:
+///
+/// - Created, then modified: `created`.
+/// - Created, then deleted: nothing.
+/// - Deleted, then created again: `modified`.
+/// - Renamed: `deleted` at the old path and `created` at the new one.
+///
+/// An event is a reason to look, not a copy of the file: read the file through
+/// `reader` for its contents, which may have changed again since.
+///
+/// ## Delivery rules
+///
+/// - **Settle first.** A path is delivered only after its state has stayed
+///   unchanged for the binding's `settle` period, so a file still being written
+///   is not delivered early. Writers that create a file under a temporary
+///   name the watch excludes and then rename it are delivered once.
+/// - **One event per path at a time.** While an event for a path is being
+///   handled or waiting to be retried, no other event for that path is
+///   delivered. A change made meanwhile is delivered afterwards, as one event.
+/// - **No order across paths.** Events for different paths may be delivered
+///   concurrently, up to the binding's `max-in-flight`, and in any order.
+/// - **Resync first.** A watch delivers its `started` resync before any change
+///   event, and holds change events until the handler answers it.
+/// - **Nothing is lost while the workload is unreachable.** Events are not
+///   queued while the workload cannot be called; once it can, each path's
+///   accumulated difference is delivered as one event.
+/// - **Retries.** `retry` requests redelivery after a delay that doubles with
+///   each attempt, up to the binding's `retry.max-attempts`. A path that
+///   changes while its retry waits gets a new event describing its newest
+///   state, with a new `id`, in place of the retry.
+/// - **Giving up.** After `failed`, `other` or the last attempt, the state the
+///   event described counts as delivered, and the path is delivered again only
+///   when it changes.
+/// - **Deduplicate on `id`.** Redeliveries carry the same `id`; a `started`
+///   resync after a restart may be followed by events the workload saw before.
+@since(version = 0.1.0)
+interface handler {
+    @since(version = 0.1.0)
+    use types.{file-event, resync-event, handler-error};
+
+    /// Handle a change to one path, returning `ok` on success.
+    ///
+    /// Error details are diagnostic text and must not be matched.
+    @since(version = 0.1.0)
+    on-change: async func(event: file-event) -> result<_, handler-error>;
+
+    /// Reconcile a watch, returning `ok` on success.
+    ///
+    /// A workload that keeps records of the files it has seen can compare them
+    /// with `reader.list`. One that keeps none can return `ok`.
+    ///
+    /// Error details are diagnostic text and must not be matched.
+    @since(version = 0.1.0)
+    on-resync: async func(event: resync-event) -> result<_, handler-error>;
+}

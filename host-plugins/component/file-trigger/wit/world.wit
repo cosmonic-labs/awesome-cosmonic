@@ -1,0 +1,9 @@
+package cosmonic-plugins:file-trigger;
+
+// Everything this plugin serves, calls and needs is the published
+// `cosmonic:file-trigger/host-plugin` world: it exports `reader`, the
+// workload lifecycle hooks and its own run loop, calls `handler` on
+// workloads, and observes its volume mounts through `wasi:filesystem@0.3.0`.
+world plugin {
+    include cosmonic:file-trigger/host-plugin@0.1.0;
+}

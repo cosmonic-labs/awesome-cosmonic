@@ -1,0 +1,153 @@
+package cosmonic:file-trigger@0.1.0;
+
+/// Types shared by `handler` and `reader`.
+///
+/// Times use `wasi:clocks@0.3.0` `system-clock.instant`.
+///
+/// ## Paths
+///
+/// Every path in this package is relative to the folder of the watch it names:
+/// `/`-separated, never empty, never absolute, and never with an empty, `.` or
+/// `..` component. Paths never reveal where the folder lives on the host.
+@since(version = 0.1.0)
+interface types {
+    @since(version = 0.1.0)
+    use wasi:clocks/system-clock@0.3.0.{instant};
+
+    /// A workload-local watch name of 1 to 64 ASCII letters, digits, `-`, `_`,
+    /// or `.`, declared in the workload's binding.
+    @since(version = 0.1.0)
+    type watch-name = string;
+
+    /// What the implementer saw of a regular file.
+    @since(version = 0.1.0)
+    record file-info {
+        /// The size in bytes.
+        size: u64,
+        /// The last data modification time, or `none` if the filesystem keeps
+        /// none.
+        modified-at: option<instant>,
+    }
+
+    /// How a path differs from the state last delivered for it.
+    ///
+    /// The state last delivered is what the workload was last told about the
+    /// path, or the state recorded when watching began.
+    @since(version = 0.1.0)
+    variant change {
+        /// The path holds a file, and the state last delivered had none.
+        created(file-info),
+        /// The path holds a file, and so did the state last delivered, but its
+        /// size, modification time or other metadata differs.
+        ///
+        /// Which metadata counts is implementation-defined; a change of
+        /// permissions may be reported as `modified`.
+        ///
+        /// A file deleted and created again between deliveries is `modified`.
+        modified(file-info),
+        /// The path holds no file, and the state last delivered had one.
+        deleted,
+    }
+
+    /// A change to one path, delivered to `handler.on-change`.
+    @since(version = 0.1.0)
+    record file-event {
+        /// An opaque idempotency key, stable across redeliveries of this event
+        /// and unique within the workload across implementer restarts. Do not
+        /// parse it.
+        id: string,
+        /// The watch that saw the change.
+        watch: watch-name,
+        /// The path, relative to the watch's folder.
+        path: string,
+        /// How the path differs from the state last delivered for it.
+        change: change,
+        /// The delivery attempt, starting at 1 and increasing with each
+        /// redelivery requested by `retry`.
+        attempt: u32,
+    }
+
+    /// Why the workload should compare its own records with the folder.
+    @since(version = 0.1.0)
+    enum resync-reason {
+        /// Watching began with no record of what the workload was told before:
+        /// the workload was bound, its binding changed the watch, or the
+        /// implementer restarted.
+        ///
+        /// Changes made before this point may never be delivered.
+        started,
+        /// The folder holds more entries than the watch tracks.
+        ///
+        /// While it does, files beyond the limit get no events and deletions
+        /// are not reported. The next `overflow` comes only after the folder
+        /// has fallen back under the limit and grown past it again.
+        overflow,
+    }
+
+    /// A request to reconcile one watch, delivered to `handler.on-resync`.
+    @since(version = 0.1.0)
+    record resync-event {
+        /// An opaque idempotency key with the same rules as `file-event.id`.
+        id: string,
+        /// The watch to reconcile.
+        watch: watch-name,
+        /// Why reconciling is needed.
+        reason: resync-reason,
+        /// The delivery attempt, starting at 1.
+        attempt: u32,
+    }
+
+    /// A handler failure indicating whether redelivery may succeed.
+    @since(version = 0.1.0)
+    variant handler-error {
+        /// Request redelivery after a temporary failure, such as an unavailable
+        /// dependency or an exhausted quota.
+        retry(option<string>),
+        /// Stop delivering this event.
+        failed(option<string>),
+        /// An unspecified failure, treated as `failed`.
+        ///
+        /// Implementers treat a call that cannot complete, because of a trap,
+        /// deadline, or the workload stopping mid-call, the same way.
+        other(option<string>),
+    }
+
+    /// One file in a watch's folder.
+    @since(version = 0.1.0)
+    record entry {
+        /// The path, relative to the watch's folder.
+        path: string,
+        /// What the implementer saw of the file.
+        info: file-info,
+    }
+
+    /// The files a watch covers, as `reader.list` found them.
+    @since(version = 0.1.0)
+    record listing {
+        /// The files, in no particular order.
+        entries: list<entry>,
+        /// `false` when the folder holds more entries than the watch tracks,
+        /// so `entries` is a subset.
+        complete: bool,
+    }
+
+    /// Why a `reader` call could not be served.
+    @since(version = 0.1.0)
+    variant read-error {
+        /// The caller has no `reader` grant.
+        access-denied,
+        /// The caller's binding declares no watch of this name.
+        unknown-watch,
+        /// The path is malformed or outside the watch, with diagnostic details.
+        ///
+        /// Paths outside the watch include those its patterns exclude, those in
+        /// subfolders of a watch that is not recursive, and those that name a
+        /// folder or a symbolic link.
+        invalid-path(string),
+        /// Nothing the watch covers exists at the path now.
+        not-found,
+        /// An unspecified failure with optional, unstable diagnostic text,
+        /// which never contains a host path.
+        other(option<string>),
+    }
+}

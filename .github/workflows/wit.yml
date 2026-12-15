@@ -1,4 +1,4 @@
-# Validates the cosmonic:cron, cosmonic:kafka and cosmonic:notifications WIT
+# Validates the cosmonic:cron, cosmonic:file-trigger, cosmonic:kafka and cosmonic:notifications WIT
 # packages and publishes them to GHCR as ghcr.io/cosmonic-labs/<namespace>/<package>.
 #
 # The version in each package's `package` declaration is the release version.
@@ -64,6 +64,9 @@ jobs:
           - package: cron
             id: cosmonic:cron
             dir: wit/cosmonic-cron
+          - package: file-trigger
+            id: cosmonic:file-trigger
+            dir: wit/cosmonic-file-trigger
           - package: kafka
             id: cosmonic:kafka
             dir: wit/cosmonic-kafka
@@ -121,6 +124,9 @@ jobs:
           - package: cron
             namespace: cosmonic
             id: cosmonic:cron
+          - package: file-trigger
+            namespace: cosmonic
+            id: cosmonic:file-trigger
           - package: kafka
             namespace: cosmonic
             id: cosmonic:kafka

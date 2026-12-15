@@ -102,6 +102,7 @@ Interface packages published to GHCR, laid out as `ghcr.io/cosmonic-labs/<namesp
 
 - [cosmonic:agent](https://github.com/cosmonic-labs/agent-sdk/tree/main/wit/cosmonic-agent): An API for calling models, tools, and durable sessions without tying a component to one inference provider. Developed in [cosmonic-labs/agent-sdk](https://github.com/cosmonic-labs/agent-sdk).
 - [cosmonic:cron](wit/cosmonic-cron/): An API for being called on crontab, interval and one-shot schedules, declared with a workload or registered at run time, with time spelled in `wasi:clocks@0.3.0` types.
+- [cosmonic:file-trigger](wit/cosmonic-file-trigger/): An API for being called when files in a watched folder are created, modified or deleted, with settled, coalesced, per-path events, a resync signal when the plugin cannot account for what happened, and scoped reads of the watched files.
 - [cosmonic:kafka](wit/cosmonic-kafka/): An API for publishing, consuming, and handling Kafka records through host-owned, binding-scoped clients, with optional transactions.
 - [cosmonic:notifications](wit/cosmonic-notifications/): Portable user notifications with caller-scoped response queues, actions, replies, and native futures and streams.
 
@@ -120,6 +121,7 @@ _Nothing here yet. [Add the first one](CONTRIBUTING.md)._
 Capabilities built as [WebAssembly components](https://wasmcloud.com/docs/runtime/creating-host-component-plugins/) and deployed into a host at runtime as trigger services with a capability ingress, so you ship, version, and sandbox them like any other component. Currently opt-in via the `host-component-plugins` feature, so check the docs for the state of play before depending on one. Hosted projects live in [`host-plugins/component/`](host-plugins/component/).
 
 - [cron-scheduler](host-plugins/component/cron-scheduler/) (hosted): Implements `cosmonic:cron@0.1.0` by calling a workload's `handler` export on crontab, interval and one-shot schedules, read from the workload's binding or registered through `scheduler`, with per-schedule overlap protection, bounded retry, and operator limits on registration count, interval periods, and one-shot delays. Rust, timed by `wasi:clocks@0.3.0`, dispatching through `wasmcloud:host/workload-call`; registered schedules are held in memory.
+- [file-trigger](host-plugins/component/file-trigger/) (hosted): Implements `cosmonic:file-trigger@0.1.0` by calling a workload's `handler` export when files in the folders its binding declares are created, modified or deleted. It polls and compares state rather than relaying OS notifications, so events are settled, coalesced per path, delivered one at a time per path, retried with backoff, and preceded by a resync when the plugin starts or cannot keep up. Workloads read the files through its scoped `reader`. Rust, on `wasi:filesystem@0.3.0` over host-path volumes mounted into the plugin, dispatching through `wasmcloud:host/workload-call`; state is held in memory.
 
 ## Workload Examples
 
