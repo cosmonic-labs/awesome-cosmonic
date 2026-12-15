@@ -70,6 +70,7 @@ world watched-reader {
 /// - `retry.max-attempts` limits delivery attempts per event, including the
 ///   first.
 /// - `retry.backoff` sets the first retry delay, doubling for each redelivery.
+/// - `handler-timeout` sets how long one handler call may run.
 ///
 /// ## What the provider does with a binding
 ///

@@ -11,6 +11,7 @@
 //! what is delivered.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::ops::Bound;
 
 use crate::spec::{Binding, Initial, Limits, WatchSpec};
 
@@ -46,8 +47,15 @@ pub struct Seen {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Scan {
     /// The files the watch covers. `complete` is `false` when the folder held
-    /// more entries than `max-entries`, so `files` is a subset.
-    Listed { files: Vec<Seen>, complete: bool },
+    /// more entries than `max-entries`, so `files` is a subset. `unreadable`
+    /// names the subfolders and files, relative to the watch, that could not
+    /// be read: nothing at or under them is listed, and nothing there is
+    /// concluded to be gone.
+    Listed {
+        files: Vec<Seen>,
+        complete: bool,
+        unreadable: Vec<String>,
+    },
     /// The folder does not exist: every file it held is gone.
     Missing,
     /// The folder could not be read. Nothing is concluded from it.
@@ -106,8 +114,11 @@ pub enum Outcome {
     Handled,
     /// The handler asked for `retry`.
     Retry,
-    /// The handler returned `failed` or `other`, trapped, or timed out.
+    /// The handler returned `failed` or `other`, or trapped.
     Failed,
+    /// The handler did not return within `handler-timeout`, and the call was
+    /// cancelled. Counts as `retry`.
+    TimedOut,
     /// The workload could not be called, so nothing was asked.
     Undeliverable,
 }
@@ -119,8 +130,8 @@ pub enum Completion {
     Done,
     /// The event will be delivered again in this many milliseconds.
     RetryIn(u64),
-    /// The handler asked for a retry, but this was the last attempt. The
-    /// event's state counts as delivered.
+    /// The handler asked for a retry or timed out, but this was the last
+    /// attempt. The event's state counts as delivered.
     Exhausted,
     /// The workload could not be called. `first` is `true` only for the first
     /// such delivery since the workload was last reachable.
@@ -138,6 +149,11 @@ pub struct Observed {
     pub recovered: bool,
     /// The folder went over `max-entries`.
     pub overflowed: bool,
+    /// Subfolders and files that could not be read at this scan, and could at
+    /// the one before.
+    pub unreadable: Vec<String>,
+    /// Subfolders and files that can be read again.
+    pub readable_again: Vec<String>,
 }
 
 /// Which watches a bind began, kept and dropped.
@@ -202,7 +218,11 @@ struct Watch {
     /// Whether the folder could not be read at the last scan.
     failing: bool,
     overflowing: bool,
+    /// What could not be read at the last successful scan.
+    unreadable: BTreeSet<String>,
     paths: BTreeMap<String, PathState>,
+    /// The path that was last sent an event, so the next poll starts after it.
+    last_path: Option<String>,
     /// Resyncs to deliver, the first one being delivered.
     resyncs: VecDeque<Reason>,
     resync_flight: Slot,
@@ -219,6 +239,9 @@ struct Workload {
     /// Whether an unreachable workload has been reported since it was last
     /// reachable.
     blocked_reported: bool,
+    /// The watch that was last sent an event, so the next poll starts after
+    /// it.
+    last_watch: Option<String>,
 }
 
 /// The file-trigger state machine for every bound workload.
@@ -236,6 +259,93 @@ fn backoff_delay(limits: &Limits, attempt: u32) -> u64 {
         .retry_backoff_ms
         .saturating_mul(1u64 << exponent)
         .min(MAX_BACKOFF_MS)
+}
+
+/// Whether `path` is one of `roots` or lies under one of them.
+fn under_any(path: &str, roots: &BTreeSet<String>) -> bool {
+    roots.iter().any(|root| {
+        path.strip_prefix(root.as_str())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
+/// Keys in order, starting after `after` and wrapping around.
+fn rotated<'a>(keys: impl Iterator<Item = &'a String>, after: Option<&str>) -> Vec<String> {
+    let mut keys: Vec<String> = keys.cloned().collect();
+    if let Some(after) = after {
+        let start = keys.partition_point(|key| key.as_str() <= after);
+        keys.rotate_left(start);
+    }
+    keys
+}
+
+/// An event a watch could send now.
+enum Ready {
+    /// Its first resync. `id` is set when this is a redelivery.
+    Resync {
+        reason: Reason,
+        id: Option<String>,
+        attempt: u32,
+    },
+    /// A change to `path`, describing `target`.
+    Change {
+        path: String,
+        id: Option<String>,
+        attempt: u32,
+        target: Option<Fingerprint>,
+    },
+}
+
+/// Find up to `budget` paths ready to be sent, in the order `paths` gives.
+/// A retry whose path has changed since is dropped, so the path is sent its
+/// newest state instead, once that settles.
+fn ready_paths<'a>(
+    paths: impl Iterator<Item = (&'a String, &'a mut PathState)>,
+    now: u64,
+    settled_by: u64,
+    budget: usize,
+    ready: &mut VecDeque<Ready>,
+) {
+    for (path, state) in paths {
+        if ready.len() >= budget {
+            return;
+        }
+        match &state.flight {
+            Slot::InFlight { .. } => continue,
+            Slot::Waiting { due, .. } if *due > now => continue,
+            Slot::Waiting {
+                id,
+                next_attempt,
+                target,
+                ..
+            } => {
+                if state.current == *target {
+                    ready.push_back(Ready::Change {
+                        path: path.clone(),
+                        id: Some(id.clone()),
+                        attempt: *next_attempt,
+                        target: *target,
+                    });
+                    continue;
+                }
+                state.flight = Slot::Idle;
+            }
+            Slot::Idle => {}
+        }
+        // Settled means a scan has confirmed the state after the settle
+        // period, not only that the period has passed.
+        if state.since > settled_by {
+            continue;
+        }
+        if change_between(state.delivered, state.current).is_some() {
+            ready.push_back(Ready::Change {
+                path: path.clone(),
+                id: None,
+                attempt: 1,
+                target: state.current,
+            });
+        }
+    }
 }
 
 fn change_between(delivered: Option<Fingerprint>, current: Option<Fingerprint>) -> Option<Change> {
@@ -299,7 +409,9 @@ impl Engine {
                             baselined: false,
                             failing: false,
                             overflowing: false,
+                            unreadable: BTreeSet::new(),
                             paths: BTreeMap::new(),
+                            last_path: None,
                             resyncs: VecDeque::from([Reason::Started]),
                             resync_flight: Slot::Idle,
                         },
@@ -316,6 +428,7 @@ impl Engine {
                 watches,
                 blocked_until: None,
                 blocked_reported: false,
+                last_watch: None,
             },
         );
         report
@@ -341,6 +454,13 @@ impl Engine {
             .ok_or(ReaderDenied::AccessDenied)?;
         let held = bound.watches.get(watch).ok_or(ReaderDenied::UnknownWatch)?;
         Ok((held.spec.clone(), bound.limits.max_entries))
+    }
+
+    /// How long a handler call for `workload` may run.
+    pub fn handler_timeout_ms(&self, workload: &str) -> Option<u64> {
+        self.workloads
+            .get(workload)
+            .map(|bound| bound.limits.handler_timeout_ms)
     }
 
     /// The scans due now. Each watch has at most one scan out at a time.
@@ -380,7 +500,7 @@ impl Engine {
         };
         watch.scanning = false;
         watch.next_scan = now.saturating_add(limits.poll_interval_ms);
-        let (files, complete) = match scan {
+        let (files, complete, unreadable) = match scan {
             Scan::Failed(reason) => {
                 if !watch.failing {
                     watch.failing = true;
@@ -388,9 +508,16 @@ impl Engine {
                 }
                 return observed;
             }
-            Scan::Missing => (Vec::new(), true),
-            Scan::Listed { files, complete } => (files, complete),
+            Scan::Missing => (Vec::new(), true, Vec::new()),
+            Scan::Listed {
+                files,
+                complete,
+                unreadable,
+            } => (files, complete, unreadable),
         };
+        let unreadable: BTreeSet<String> = unreadable.into_iter().collect();
+        observed.unreadable = unreadable.difference(&watch.unreadable).cloned().collect();
+        observed.readable_again = watch.unreadable.difference(&unreadable).cloned().collect();
         if watch.failing {
             watch.failing = false;
             observed.recovered = true;
@@ -425,7 +552,10 @@ impl Engine {
             // An incomplete listing says nothing about what it left out.
             if complete {
                 for (path, state) in &mut watch.paths {
-                    if !present.contains(path) && state.current.is_some() {
+                    if !present.contains(path)
+                        && state.current.is_some()
+                        && !under_any(path, &unreadable)
+                    {
                         state.current = None;
                         state.since = now;
                     }
@@ -459,6 +589,7 @@ impl Engine {
                 watch.resyncs.push_back(Reason::Overflow);
             }
         }
+        watch.unreadable = unreadable;
         watch.paths.retain(|_, state| !state.idle_and_absent());
         observed
     }
@@ -474,6 +605,10 @@ impl Engine {
         out
     }
 
+    /// Send a workload what it can be sent now. Watches take turns, one event
+    /// each, starting after the watch served last, and each watch's paths
+    /// start after the path served last, so a busy watch or a busy corner of
+    /// one cannot keep the rest waiting.
     fn poll_workload(&mut self, workload: &str, now: u64, out: &mut Vec<Dispatch>) {
         let namespace = self.namespace;
         let mut sequence = self.sequence;
@@ -499,126 +634,129 @@ impl Engine {
                     + watch.paths.values().filter(|p| flying(&p.flight)).count()
             })
             .sum::<usize>();
+        let budget = limits.max_in_flight.saturating_sub(in_flight);
+        if budget == 0 {
+            return;
+        }
 
-        for (name, watch) in &mut bound.watches {
+        let mut queues: Vec<(String, VecDeque<Ready>)> = Vec::new();
+        for name in rotated(bound.watches.keys(), bound.last_watch.as_deref()) {
+            let watch = bound.watches.get_mut(&name).expect("a listed watch");
             if !watch.baselined {
                 continue;
             }
-            let generation = watch.generation;
-            let mut dispatch = |id: String, attempt: u32, body: Body| {
-                out.push(Dispatch {
-                    workload: workload.to_string(),
-                    watch: name.clone(),
-                    generation,
-                    id,
-                    attempt,
-                    body,
-                });
-            };
-
-            if in_flight < limits.max_in_flight
-                && let Some(reason) = watch.resyncs.front().copied()
-            {
+            let mut ready = VecDeque::new();
+            if let Some(reason) = watch.resyncs.front().copied() {
                 match &watch.resync_flight {
-                    Slot::Idle => {
-                        let id = next_id();
-                        watch.resync_flight = Slot::InFlight {
-                            id: id.clone(),
-                            attempt: 1,
-                            target: None,
-                        };
-                        dispatch(id, 1, Body::Resync(reason));
-                        in_flight += 1;
-                    }
+                    Slot::Idle => ready.push_back(Ready::Resync {
+                        reason,
+                        id: None,
+                        attempt: 1,
+                    }),
                     Slot::Waiting {
                         id,
                         next_attempt,
                         due,
                         ..
-                    } if *due <= now => {
-                        let (id, attempt) = (id.clone(), *next_attempt);
-                        watch.resync_flight = Slot::InFlight {
-                            id: id.clone(),
-                            attempt,
-                            target: None,
-                        };
-                        dispatch(id, attempt, Body::Resync(reason));
-                        in_flight += 1;
-                    }
+                    } if *due <= now => ready.push_back(Ready::Resync {
+                        reason,
+                        id: Some(id.clone()),
+                        attempt: *next_attempt,
+                    }),
                     _ => {}
                 }
             }
             // Changes wait until the workload has answered `started`.
-            if watch.resyncs.contains(&Reason::Started) {
-                continue;
-            }
-
-            let Some(last_scan) = watch.last_scan else {
-                continue;
-            };
-            for (path, state) in &mut watch.paths {
-                if in_flight >= limits.max_in_flight {
-                    break;
-                }
-                match &state.flight {
-                    Slot::InFlight { .. } => continue,
-                    Slot::Waiting { due, .. } if *due > now => continue,
-                    Slot::Waiting {
-                        id,
-                        next_attempt,
-                        target,
-                        ..
-                    } => {
-                        if state.current == *target {
-                            let change = change_between(state.delivered, *target)
-                                .expect("a waiting event describes a change");
-                            let (id, attempt, target) = (id.clone(), *next_attempt, *target);
-                            state.flight = Slot::InFlight {
-                                id: id.clone(),
-                                attempt,
-                                target,
-                            };
-                            dispatch(
-                                id,
-                                attempt,
-                                Body::Change {
-                                    path: path.clone(),
-                                    change,
-                                },
-                            );
-                            in_flight += 1;
-                            continue;
-                        }
-                        // The path changed while the event waited: describe
-                        // its newest state instead, once that has settled.
-                        state.flight = Slot::Idle;
+            if !watch.resyncs.contains(&Reason::Started)
+                && let Some(last_scan) = watch.last_scan
+                && let Some(settled_by) = last_scan.checked_sub(limits.settle_ms)
+            {
+                match watch.last_path.clone() {
+                    Some(after) => {
+                        let later = watch.paths.range_mut::<str, _>((
+                            Bound::Excluded(after.as_str()),
+                            Bound::Unbounded,
+                        ));
+                        ready_paths(later, now, settled_by, budget, &mut ready);
+                        let earlier = watch.paths.range_mut::<str, _>((
+                            Bound::Unbounded,
+                            Bound::Included(after.as_str()),
+                        ));
+                        ready_paths(earlier, now, settled_by, budget, &mut ready);
                     }
-                    Slot::Idle => {}
+                    None => {
+                        ready_paths(watch.paths.iter_mut(), now, settled_by, budget, &mut ready)
+                    }
                 }
-                // Settled means a scan has confirmed the state after the
-                // settle period, not only that the period has passed.
-                if last_scan < state.since.saturating_add(limits.settle_ms) {
-                    continue;
-                }
-                let Some(change) = change_between(state.delivered, state.current) else {
-                    continue;
-                };
-                let id = next_id();
-                state.flight = Slot::InFlight {
-                    id: id.clone(),
-                    attempt: 1,
-                    target: state.current,
-                };
-                dispatch(
-                    id,
-                    1,
-                    Body::Change {
-                        path: path.clone(),
-                        change,
-                    },
-                );
-                in_flight += 1;
             }
+            if !ready.is_empty() {
+                queues.push((name, ready));
+            }
+        }
+
+        let mut turn = 0;
+        while in_flight < limits.max_in_flight && !queues.is_empty() {
+            let (name, next, drained) = {
+                let (name, ready) = &mut queues[turn];
+                let next = ready
+                    .pop_front()
+                    .expect("queues hold only non-empty watches");
+                (name.clone(), next, ready.is_empty())
+            };
+            let watch = bound.watches.get_mut(&name).expect("a queued watch");
+            let (id, attempt, body) = match next {
+                Ready::Resync {
+                    reason,
+                    id,
+                    attempt,
+                } => {
+                    let id = id.unwrap_or_else(&mut next_id);
+                    watch.resync_flight = Slot::InFlight {
+                        id: id.clone(),
+                        attempt,
+                        target: None,
+                    };
+                    (id, attempt, Body::Resync(reason))
+                }
+                Ready::Change {
+                    path,
+                    id,
+                    attempt,
+                    target,
+                } => {
+                    let state = watch.paths.get_mut(&path).expect("a ready path");
+                    let change = change_between(state.delivered, target)
+                        .expect("a ready path has a change to send");
+                    let id = id.unwrap_or_else(&mut next_id);
+                    state.flight = Slot::InFlight {
+                        id: id.clone(),
+                        attempt,
+                        target,
+                    };
+                    watch.last_path = Some(path.clone());
+                    (id, attempt, Body::Change { path, change })
+                }
+            };
+            out.push(Dispatch {
+                workload: workload.to_string(),
+                watch: name.clone(),
+                generation: watch.generation,
+                id,
+                attempt,
+                body,
+            });
+            bound.last_watch = Some(name);
+            in_flight += 1;
+            if drained {
+                queues.remove(turn);
+            } else {
+                turn += 1;
+            }
+            if turn >= queues.len() {
+                turn = 0;
+            }
+        }
+        for watch in bound.watches.values_mut() {
             watch.paths.retain(|_, state| !state.idle_and_absent());
         }
         self.sequence = sequence;
@@ -651,10 +789,10 @@ impl Engine {
 
         let completion = match outcome {
             Outcome::Handled | Outcome::Failed => Completion::Done,
-            Outcome::Retry if dispatch.attempt >= limits.retry_max_attempts => {
+            Outcome::Retry | Outcome::TimedOut if dispatch.attempt >= limits.retry_max_attempts => {
                 Completion::Exhausted
             }
-            Outcome::Retry => {
+            Outcome::Retry | Outcome::TimedOut => {
                 let delay = backoff_delay(&limits, dispatch.attempt);
                 *flight = Slot::Waiting {
                     id: dispatch.id.clone(),

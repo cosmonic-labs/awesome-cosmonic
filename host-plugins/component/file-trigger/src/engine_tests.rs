@@ -48,6 +48,7 @@ fn files(list: &[(&str, Fingerprint)]) -> Scan {
             })
             .collect(),
         complete: true,
+        unreadable: Vec::new(),
     }
 }
 
@@ -413,6 +414,7 @@ fn an_overflowing_folder_resyncs_once_and_infers_no_deletions() {
             fingerprint: fp(1, 1),
         }],
         complete: false,
+        unreadable: Vec::new(),
     };
     let out = rig.after(100, &partial);
     assert_eq!(out.len(), 1, "{out:?}");
@@ -554,4 +556,189 @@ fn workloads_are_isolated() {
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].workload, "two");
     assert_eq!(change(&out[0]).0, "theirs");
+}
+
+#[test]
+fn an_unreadable_subfolder_freezes_only_itself() {
+    let mut rig = Rig::new(standard(&[("settle", "0s"), ("recursive.a", "true")]));
+    rig.started(&files(&[("sub/old", fp(1, 1)), ("top", fp(1, 1))]));
+    let locked = |list: &[(&str, Fingerprint)]| {
+        let Scan::Listed { files, .. } = files(list) else {
+            unreachable!()
+        };
+        Scan::Listed {
+            files,
+            complete: true,
+            unreadable: vec!["sub".into()],
+        }
+    };
+
+    rig.now += 100;
+    let job = rig.engine.due_scans(rig.now).remove(0);
+    let observed = rig.engine.observe(
+        &job,
+        rig.now,
+        locked(&[("top", fp(1, 1)), ("new", fp(1, 1))]),
+    );
+    assert_eq!(observed.unreadable, ["sub"]);
+    assert!(observed.failed.is_none());
+    let out = rig.engine.poll(rig.now);
+    assert_eq!(out.len(), 1, "nothing under sub is concluded gone: {out:?}");
+    assert_eq!(change(&out[0]), ("new", Change::Created(fp(1, 1))));
+    rig.finish(&out[0], Outcome::Handled);
+
+    rig.now += 100;
+    let job = rig.engine.due_scans(rig.now).remove(0);
+    let observed = rig.engine.observe(
+        &job,
+        rig.now,
+        locked(&[("top", fp(1, 1)), ("new", fp(1, 1))]),
+    );
+    assert!(observed.unreadable.is_empty(), "reported once");
+
+    // Readable again, and the file there is gone after all.
+    rig.now += 100;
+    let job = rig.engine.due_scans(rig.now).remove(0);
+    let observed = rig.engine.observe(
+        &job,
+        rig.now,
+        files(&[("top", fp(1, 1)), ("new", fp(1, 1))]),
+    );
+    assert_eq!(observed.readable_again, ["sub"]);
+    let out = rig.engine.poll(rig.now);
+    assert_eq!(change(&out[0]), ("sub/old", Change::Deleted));
+}
+
+#[test]
+fn an_unreadable_file_is_not_a_deletion() {
+    let mut rig = Rig::new(standard(&[("settle", "0s")]));
+    rig.started(&files(&[("secret", fp(1, 1)), ("secret2", fp(1, 1))]));
+    let scan = Scan::Listed {
+        files: Vec::new(),
+        complete: true,
+        unreadable: vec!["secret".into()],
+    };
+    let out = rig.after(100, &scan);
+    // `secret2` only starts with the unreadable name; it is not under it.
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(change(&out[0]), ("secret2", Change::Deleted));
+}
+
+#[test]
+fn a_timed_out_call_counts_as_retry() {
+    let mut rig = Rig::new(standard(&[("settle", "0s"), ("retry.max-attempts", "2")]));
+    rig.started(&files(&[]));
+    let scan = files(&[("f", fp(1, 1))]);
+    let first = rig.after(100, &scan).remove(0);
+    assert_eq!(
+        rig.finish(&first, Outcome::TimedOut),
+        Completion::RetryIn(50)
+    );
+    let second = rig.after(50, &scan).remove(0);
+    assert_eq!((second.id.as_str(), second.attempt), (first.id.as_str(), 2));
+    assert_eq!(
+        rig.finish(&second, Outcome::TimedOut),
+        Completion::Exhausted
+    );
+    assert!(rig.after(1_000, &scan).is_empty());
+}
+
+#[test]
+fn a_timed_out_started_resync_releases_the_watch() {
+    let mut rig = Rig::new(standard(&[("settle", "0s"), ("retry.max-attempts", "1")]));
+    let resync = rig.step(&files(&[])).remove(0);
+    assert_eq!(
+        rig.finish(&resync, Outcome::TimedOut),
+        Completion::Exhausted
+    );
+    let out = rig.after(100, &files(&[("f", fp(1, 1))]));
+    assert_eq!(change(&out[0]), ("f", Change::Created(fp(1, 1))));
+}
+
+/// Two watches, `busy` with many files and `quiet` with one.
+fn two_watches(engine: &mut Engine, now: u64, busy: &Scan, quiet: &Scan) -> Vec<Dispatch> {
+    for job in engine.due_scans(now) {
+        let scan = if job.watch == "busy" { busy } else { quiet };
+        engine.observe(&job, now, scan.clone());
+    }
+    engine.poll(now)
+}
+
+#[test]
+fn watches_take_turns_when_slots_are_short() {
+    let mut engine = Engine::new(1);
+    engine.bind(
+        W,
+        binding(&[
+            ("watch.busy", "/inbox/busy"),
+            ("watch.quiet", "/inbox/quiet"),
+            ("poll-interval", "100ms"),
+            ("settle", "0s"),
+            ("max-in-flight", "1"),
+        ]),
+        true,
+        0,
+    );
+    let empty = files(&[]);
+    // Answer both started resyncs, one slot at a time.
+    for now in [0, 1] {
+        let out = two_watches(&mut engine, now, &empty, &empty);
+        assert_eq!(out.len(), 1);
+        engine.complete(&out[0], Outcome::Handled, now);
+    }
+    let busy = files(&[("a", fp(1, 1)), ("b", fp(1, 1)), ("c", fp(1, 1))]);
+    let quiet = files(&[("q", fp(1, 1))]);
+    let mut order = Vec::new();
+    for now in 100..104 {
+        let out = two_watches(&mut engine, now, &busy, &quiet);
+        assert_eq!(out.len(), 1, "{out:?}");
+        order.push(format!("{}/{}", out[0].watch, change(&out[0]).0));
+        engine.complete(&out[0], Outcome::Handled, now);
+    }
+    assert_eq!(
+        order[..2].iter().filter(|s| s.starts_with("quiet")).count(),
+        1,
+        "{order:?}"
+    );
+}
+
+#[test]
+fn paths_take_turns_when_slots_are_short() {
+    let mut rig = Rig::new(standard(&[("settle", "0s"), ("max-in-flight", "1")]));
+    rig.started(&files(&[]));
+    let out = rig.after(100, &files(&[("a", fp(1, 1)), ("b", fp(1, 1))]));
+    assert_eq!(change(&out[0]).0, "a");
+    rig.finish(&out[0], Outcome::Handled);
+    // `a` changes again at once, but `b` has waited longer.
+    let out = rig.after(100, &files(&[("a", fp(2, 2)), ("b", fp(1, 1))]));
+    assert_eq!(change(&out[0]).0, "b", "{out:?}");
+    rig.finish(&out[0], Outcome::Handled);
+    let out = rig.engine.poll(rig.now);
+    assert_eq!(change(&out[0]), ("a", Change::Modified(fp(2, 2))));
+}
+
+#[test]
+fn several_free_slots_are_shared_between_watches() {
+    let mut engine = Engine::new(1);
+    engine.bind(
+        W,
+        binding(&[
+            ("watch.busy", "/inbox/busy"),
+            ("watch.quiet", "/inbox/quiet"),
+            ("poll-interval", "100ms"),
+            ("settle", "0s"),
+            ("max-in-flight", "2"),
+        ]),
+        true,
+        0,
+    );
+    let empty = files(&[]);
+    for dispatch in two_watches(&mut engine, 0, &empty, &empty) {
+        engine.complete(&dispatch, Outcome::Handled, 0);
+    }
+    let busy = files(&[("a", fp(1, 1)), ("b", fp(1, 1)), ("c", fp(1, 1))]);
+    let quiet = files(&[("q", fp(1, 1))]);
+    let out = two_watches(&mut engine, 100, &busy, &quiet);
+    let watches: BTreeSet<&str> = out.iter().map(|d| d.watch.as_str()).collect();
+    assert_eq!(watches, BTreeSet::from(["busy", "quiet"]), "{out:?}");
 }

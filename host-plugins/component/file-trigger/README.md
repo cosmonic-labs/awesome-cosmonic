@@ -81,6 +81,7 @@ an absolute path inside one of the plugin's volume mounts.
 | `max-in-flight` | `8` | Most events in flight to the workload at once. |
 | `retry.max-attempts` | `3` | Most deliveries of one event, counting the first. |
 | `retry.backoff` | `1s` | Wait before the second attempt, doubled for each attempt after it. |
+| `handler-timeout` | `1m` | How long one handler call may run before it is cancelled and counted as `retry`, from 100ms to 1h. |
 
 The plugin refuses to bind a workload whose binding has an unknown key, an
 invalid value, a key given twice, a watch without `handler` granted, or a
@@ -98,7 +99,8 @@ watch that changed starts again, with a `started` resync.
   timestamps for `settle`, so a handler does not see a file half-written.
 - **One event per path at a time.** A path's next event waits until its
   handler returns, and then reflects the newest state. Paths are delivered in
-  parallel, up to `max-in-flight`.
+  parallel, up to `max-in-flight`. When calls are limited, watches and then
+  paths take turns, so a busy watch cannot keep the others waiting.
 - **Resync first.** Every watch begins with a `started` resync and holds its
   changes until the workload answers it. A watch also raises `overflow` when
   it has more files than `max-entries`.
@@ -106,6 +108,14 @@ watch that changed starts again, with a `started` resync.
   higher `attempt`, after a doubling backoff. `failed`, `other` and an
   exhausted retry count the event as delivered. A change during a retry wait
   replaces the event with a new one.
+- **Time limit.** A call still running after `handler-timeout` is cancelled
+  and counted as `retry`, so a handler that hangs cannot hold its path, its
+  watch's `started` resync, or a slot of `max-in-flight` for good.
+- **Unreadable entries stay put.** A subfolder or file the plugin cannot read
+  is logged once, and nothing in it is delivered or taken for deleted until
+  it can be read. The rest of the watch carries on, and `reader.list` reports
+  the listing as incomplete meanwhile. Only a watch folder that cannot be read
+  at all stops the watch.
 - **Nothing lost while unreachable.** If the workload cannot be called, its
   events wait. They are delivered when it can be called again.
 - **Scoped reads.** `reader` answers only for the caller's own watches, and
@@ -218,8 +228,10 @@ The end-to-end test, [`tests/e2e.rs`](tests/e2e.rs), builds the plugin and the
 observer workload, loads both into `wash dev` with
 `tests/fixtures/observer/inbox` mounted, and changes files there. It checks
 the `started` resync, created, modified, deleted and rename events, settling,
-patterns and excluded folders, one event per path at a time, retry and
-failure, every `reader` refusal, and a restart. It takes about 30 seconds:
+patterns and excluded folders, a subfolder that cannot be read, one event per
+path at a time, retry and failure, a handler that runs past its time limit,
+every `reader` refusal, symbolic links, and a restart. It takes about 40
+seconds:
 
 ```sh
 WASH=/path/to/wash-with-plugins cargo e2e
@@ -229,8 +241,8 @@ WASH=/path/to/wash-with-plugins cargo e2e
 Set `FILE_TRIGGER_E2E_PREBUILT=1` to use components already built in their
 normal output paths, as CI does.
 
-Not covered end to end: several workloads on one host, overflow, and a
-workload that cannot be called. The state machine tests in
+Not covered end to end: several workloads on one host, overflow, watches
+taking turns, and a workload that cannot be called. The state machine tests in
 [`src/engine_tests.rs`](src/engine_tests.rs) cover them.
 
 ## Layout

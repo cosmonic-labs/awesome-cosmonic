@@ -256,6 +256,18 @@ fn append(path: &Path, text: &str) {
     file.write_all(text.as_bytes()).expect("append");
 }
 
+/// Take away every permission on a folder, so the plugin cannot read it.
+fn lock(folder: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o000)).expect("lock a folder");
+}
+
+/// Give a locked folder its permissions back, if it is there.
+fn unlock(folder: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let _ = fs::set_permissions(folder, fs::Permissions::from_mode(0o755));
+}
+
 /// `wash build` in a project directory.
 fn build(wash: &str, project: &Path) {
     let output = Command::new(wash).arg("build").current_dir(project).output().unwrap_or_else(|err| {
@@ -312,6 +324,8 @@ fn files_trigger_the_way_the_contract_says() {
 
     // The folder the fixture mounts into the plugin, fresh for every run.
     let inbox = workload.join("inbox");
+    let locked = inbox.join("tree/locked");
+    unlock(&locked);
     let _ = fs::remove_dir_all(&inbox);
     let drop_dir = inbox.join("drop");
     let tree = inbox.join("tree");
@@ -391,6 +405,13 @@ fn files_trigger_the_way_the_contract_says() {
         ids.len() == run.host.events().len(),
     );
 
+    // A handler that never returns. It runs out its time limit in the
+    // background while the sections below go on.
+    write(&drop_dir.join("hang-1.txt"), "never finishes\n");
+    let hung = run
+        .host
+        .wait_for_event(10, |e| e.is("drop", "hang-1.txt", "created"));
+
     run.section("settling");
     let growing = drop_dir.join("growing.log");
     write(&growing, "chunk 0\n");
@@ -430,6 +451,50 @@ fn files_trigger_the_way_the_contract_says() {
         "files outside the patterns, in excluded folders, or with temporary names get no events",
         stray.is_empty(),
         || format!("{stray:?}"),
+    );
+
+    run.section("unreadable subfolders");
+    fs::create_dir_all(&locked).expect("create tree/locked");
+    write(&locked.join("inside.txt"), "behind a lock\n");
+    run.host
+        .wait_for_event(10, |e| e.is("tree", "locked/inside.txt", "created"));
+    lock(&locked);
+    run.check(
+        "a subfolder that cannot be read is reported once",
+        wait_until(5, || {
+            run.host
+                .logged("watch 'tree' on /inbox/tree: cannot read 'locked'")
+        }),
+    );
+    write(&tree.join("free.txt"), "next to the lock\n");
+    run.check(
+        "the rest of the watch is still delivered",
+        run.host
+            .wait_for_event(10, |e| e.is("tree", "free.txt", "created")),
+    );
+    run.expect(
+        "list says the listing is incomplete",
+        "/list?watch=tree",
+        200,
+        "complete=false",
+    );
+    unlock(&locked);
+    run.check(
+        "the subfolder is reported readable again",
+        wait_until(5, || run.host.logged("can read 'locked' again")),
+    );
+    pause(1_000);
+    run.check(
+        "files in the subfolder were never taken for deleted",
+        run.host
+            .events_for("tree", "locked/inside.txt")
+            .iter()
+            .all(|e| e.kind != "deleted"),
+    );
+    run.check(
+        "a scan error is not a folder failure",
+        !run.host
+            .logged("watch 'tree' on /inbox/tree: cannot read the folder"),
     );
 
     run.section("one event per path at a time");
@@ -477,6 +542,23 @@ fn files_trigger_the_way_the_contract_says() {
         run.host
             .logged("event for 'fail-1.txt' failed: this file always fails"),
     );
+
+    run.section("time limits");
+    run.check("the hanging handler was called", hung);
+    let gave_up = wait_until(20, || {
+        run.host
+            .logged("event for 'hang-1.txt' did not finish in time and was cancelled; gave up after 3 attempts")
+    });
+    let hangs = run.host.events_for("drop", "hang-1.txt");
+    run.check_or(
+        "a call past handler-timeout is cancelled and retried, then given up",
+        gave_up
+            && hangs.iter().map(|e| e.attempt).collect::<Vec<_>>() == [1, 2, 3]
+            && hangs.iter().all(|e| e.id == hangs[0].id),
+        || format!("{hangs:?}"),
+    );
+    // Each attempt would have finished 8 seconds after it began.
+    let hang_over = Instant::now() + Duration::from_secs(9);
 
     run.section("reader");
     let listed = run.observer.get("/list?watch=drop");
@@ -577,6 +659,12 @@ fn files_trigger_the_way_the_contract_says() {
         });
     }
 
+    sleep(hang_over.saturating_duration_since(Instant::now()));
+    run.check(
+        "a cancelled call does not go on running",
+        !run.host.logged("observer: finished path=hang-1.txt"),
+    );
+
     run.section("restarting");
     run.host.stop();
     run.check(
@@ -631,5 +719,6 @@ fn files_trigger_the_way_the_contract_says() {
     );
     println!("PASS ({passed} checks)");
     let _ = fs::remove_file(&host.log);
+    unlock(&locked);
     let _ = fs::remove_dir_all(&inbox);
 }

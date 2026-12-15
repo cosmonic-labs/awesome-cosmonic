@@ -33,6 +33,8 @@ pub struct Limits {
     pub max_in_flight: usize,
     pub retry_max_attempts: u32,
     pub retry_backoff_ms: u64,
+    /// How long a handler call may run before it is cancelled and retried.
+    pub handler_timeout_ms: u64,
 }
 
 impl Default for Limits {
@@ -45,6 +47,7 @@ impl Default for Limits {
             max_in_flight: 8,
             retry_max_attempts: 3,
             retry_backoff_ms: 1_000,
+            handler_timeout_ms: 60_000,
         }
     }
 }
@@ -399,6 +402,9 @@ impl Binding {
                     "retry.max-attempts" => {
                         limits.retry_max_attempts = parse_in_range(key, value, 1, 10)?;
                     }
+                    "handler-timeout" => {
+                        limits.handler_timeout_ms = duration_in_range(key, value, 100, 3_600_000)?;
+                    }
                     "retry.backoff" => {
                         limits.retry_backoff_ms = duration_in_range(key, value, 10, 3_600_000)?;
                     }
@@ -617,6 +623,7 @@ mod tests {
             ("max-in-flight", "2"),
             ("retry.max-attempts", "5"),
             ("retry.backoff", "100ms"),
+            ("handler-timeout", "30s"),
         ])
         .unwrap();
         assert_eq!(
@@ -629,6 +636,7 @@ mod tests {
                 max_in_flight: 2,
                 retry_max_attempts: 5,
                 retry_backoff_ms: 100,
+                handler_timeout_ms: 30_000,
             }
         );
     }
@@ -658,6 +666,7 @@ mod tests {
         refused(&[("max-in-flight", "65")], "between 1 and 64");
         refused(&[("retry.max-attempts", "0")], "between 1 and 10");
         refused(&[("retry.backoff", "1ms")], "between 10ms and 1h");
+        refused(&[("handler-timeout", "50ms")], "between 100ms and 1h");
     }
 
     #[test]

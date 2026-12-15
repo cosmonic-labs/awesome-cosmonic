@@ -12,6 +12,7 @@
 //! - `retry-*` answers `retry` until the third attempt
 //! - `fail-*`  answers `failed`
 //! - `slow-*`  takes 2 seconds
+//! - `hang-*`  takes 8 seconds, longer than the binding's `handler-timeout`
 //! - anything else answers `ok`
 //!
 //! It also serves `reader` over HTTP, so tests can call it directly:
@@ -122,6 +123,11 @@ impl HandlerGuest for Observer {
                 event.attempt
             )))),
             Some("fail") => Err(HandlerError::Failed(Some("this file always fails".into()))),
+            Some("hang") => {
+                monotonic_clock::wait_for(8_000_000_000).await;
+                say!("observer: finished path={}", event.path);
+                Ok(())
+            }
             Some("slow") => {
                 monotonic_clock::wait_for(2_000_000_000).await;
                 say!("observer: finished path={}", event.path);

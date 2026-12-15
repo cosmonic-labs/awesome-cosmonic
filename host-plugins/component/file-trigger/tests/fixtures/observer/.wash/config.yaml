@@ -37,3 +37,4 @@ dev:
         poll-interval: 200ms
         settle: 400ms
         retry.backoff: 200ms
+        handler-timeout: 4s

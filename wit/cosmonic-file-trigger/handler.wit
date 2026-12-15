@@ -30,7 +30,11 @@ package cosmonic:file-trigger@0.1.0;
 ///   handled or waiting to be retried, no other event for that path is
 ///   delivered. A change made meanwhile is delivered afterwards, as one event.
 /// - **No order across paths.** Events for different paths may be delivered
-///   concurrently, up to the binding's `max-in-flight`, and in any order.
+///   concurrently, up to the binding's `max-in-flight`, and in any order. When
+///   calls are limited, watches and paths take turns, so a busy one does not
+///   keep the others waiting.
+/// - **Time limit.** A call that has not returned within the binding's
+///   `handler-timeout` is cancelled and counts as `retry`.
 /// - **Resync first.** A watch delivers its `started` resync before any change
 ///   event, and holds change events until the handler answers it.
 /// - **Nothing is lost while the workload is unreachable.** Events are not

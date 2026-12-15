@@ -21,6 +21,7 @@ use std::rc::Rc;
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures::future::LocalBoxFuture;
+use futures::future::{self, Either};
 use futures::stream::FuturesUnordered;
 use futures::{FutureExt as _, StreamExt as _, pin_mut, select};
 
@@ -201,7 +202,9 @@ async fn read_dir(dir: &Descriptor) -> Result<Vec<(DescriptorType, String)>, Err
 }
 
 /// Find the regular files a watch covers. Files and folders beyond
-/// `max_entries` are left out and the listing marked incomplete.
+/// `max_entries` are left out and the listing marked incomplete. A subfolder
+/// or file that cannot be read is named in `unreadable` and the scan goes on,
+/// so one entry with the wrong permissions does not stop the whole watch.
 async fn scan(spec: &WatchSpec, max_entries: usize) -> Scan {
     let root = match open_watch(spec).await {
         Ok(root) => root,
@@ -209,14 +212,20 @@ async fn scan(spec: &WatchSpec, max_entries: usize) -> Scan {
         Err(code) => return Scan::Failed(describe_error(&code)),
     };
     let mut files = Vec::new();
+    let mut unreadable = Vec::new();
     let mut tracked = 0usize;
     let mut pending = vec![(root, String::new(), 1usize)];
     while let Some((dir, prefix, depth)) = pending.pop() {
         let entries = match read_dir(dir.get()).await {
             Ok(entries) => entries,
+            // The watch's own folder: nothing can be concluded.
+            Err(code) if prefix.is_empty() => return Scan::Failed(describe_error(&code)),
             // A subfolder removed since it was listed holds nothing now.
-            Err(ErrorCode::NoEntry) if !prefix.is_empty() => continue,
-            Err(code) => return Scan::Failed(describe_error(&code)),
+            Err(ErrorCode::NoEntry) => continue,
+            Err(_) => {
+                unreadable.push(prefix.trim_end_matches('/').to_string());
+                continue;
+            }
         };
         for (kind, name) in entries {
             let path = format!("{prefix}{name}");
@@ -227,12 +236,13 @@ async fn scan(spec: &WatchSpec, max_entries: usize) -> Scan {
                         return Scan::Listed {
                             files,
                             complete: false,
+                            unreadable,
                         };
                     }
                     match open_dir(dir.get(), &name).await {
                         Ok(sub) => pending.push((Dir::Opened(sub), format!("{path}/"), depth + 1)),
                         Err(ErrorCode::NoEntry) => {}
-                        Err(code) => return Scan::Failed(describe_error(&code)),
+                        Err(_) => unreadable.push(path),
                     }
                 }
                 DescriptorType::RegularFile if spec.covers_file(&name) => {
@@ -241,6 +251,7 @@ async fn scan(spec: &WatchSpec, max_entries: usize) -> Scan {
                         return Scan::Listed {
                             files,
                             complete: false,
+                            unreadable,
                         };
                     }
                     match dir.get().stat_at(PathFlags::empty(), name).await {
@@ -252,7 +263,7 @@ async fn scan(spec: &WatchSpec, max_entries: usize) -> Scan {
                         }
                         // Replaced by something else, or removed, since listed.
                         Ok(_) | Err(ErrorCode::NoEntry) => {}
-                        Err(code) => return Scan::Failed(describe_error(&code)),
+                        Err(_) => unreadable.push(path),
                     }
                 }
                 // Symbolic links are never followed, and nothing else is a file.
@@ -263,6 +274,7 @@ async fn scan(spec: &WatchSpec, max_entries: usize) -> Scan {
     Scan::Listed {
         files,
         complete: true,
+        unreadable,
     }
 }
 
@@ -444,7 +456,11 @@ impl ReaderGuest for Plugin {
     async fn list(watch: String) -> Result<Listing, ReadError> {
         let (spec, max_entries) = reader_scope(&watch, None)?;
         match scan(&spec, max_entries).await {
-            Scan::Listed { files, complete } => Ok(Listing {
+            Scan::Listed {
+                files,
+                complete,
+                unreadable,
+            } => Ok(Listing {
                 entries: files
                     .into_iter()
                     .map(|seen| Entry {
@@ -455,7 +471,7 @@ impl ReaderGuest for Plugin {
                         },
                     })
                     .collect(),
-                complete,
+                complete: complete && unreadable.is_empty(),
             }),
             Scan::Missing => Ok(Listing {
                 entries: Vec::new(),
@@ -519,7 +535,11 @@ fn event_info(fingerprint: &Fingerprint) -> event_types::FileInfo {
 ///
 /// Opening the target and starting its call without an intervening `await`
 /// keeps another delivery's task-scoped handle from changing the route.
-async fn deliver(dispatch: Dispatch) -> (Dispatch, Outcome, Option<String>) {
+///
+/// A call still running after `timeout_ms` is dropped, which cancels it, and
+/// ends as [`Outcome::TimedOut`].
+async fn deliver(dispatch: Dispatch, timeout_ms: u64) -> (Dispatch, Outcome, Option<String>) {
+    let timeout = monotonic_clock::wait_for(timeout_ms.saturating_mul(1_000_000));
     let call = match &dispatch.body {
         Body::Change { path, change } => {
             let event = event_types::FileEvent {
@@ -536,7 +556,7 @@ async fn deliver(dispatch: Dispatch) -> (Dispatch, Outcome, Option<String>) {
             let Some(target) = Target::open(&dispatch.workload, HANDLER) else {
                 return (dispatch, Outcome::Undeliverable, None);
             };
-            let result = handler::on_change(event).await;
+            let result = within(handler::on_change(event), timeout).await;
             drop(target);
             result
         }
@@ -553,10 +573,13 @@ async fn deliver(dispatch: Dispatch) -> (Dispatch, Outcome, Option<String>) {
             let Some(target) = Target::open(&dispatch.workload, HANDLER) else {
                 return (dispatch, Outcome::Undeliverable, None);
             };
-            let result = handler::on_resync(event).await;
+            let result = within(handler::on_resync(event), timeout).await;
             drop(target);
             result
         }
+    };
+    let Some(call) = call else {
+        return (dispatch, Outcome::TimedOut, None);
     };
     match call {
         Ok(()) => (dispatch, Outcome::Handled, None),
@@ -564,6 +587,18 @@ async fn deliver(dispatch: Dispatch) -> (Dispatch, Outcome, Option<String>) {
         Err(HandlerError::Failed(detail) | HandlerError::Other(detail)) => {
             (dispatch, Outcome::Failed, detail)
         }
+    }
+}
+
+/// Run `call` until it finishes or `timeout` fires, whichever is first.
+/// `call` is polled first, so a call started right after `Target::open` is
+/// made before anything else can run.
+async fn within<T>(call: impl Future<Output = T>, timeout: impl Future<Output = ()>) -> Option<T> {
+    pin_mut!(call);
+    pin_mut!(timeout);
+    match future::select(call, timeout).await {
+        Either::Left((result, _)) => Some(result),
+        Either::Right(((), _)) => None,
     }
 }
 
@@ -584,6 +619,14 @@ fn settle(dispatch: &Dispatch, outcome: Outcome, detail: Option<String>) {
         ),
         (Outcome::Undeliverable, _) => return,
         (Outcome::Failed, _) => format!("{what} failed{detail}"),
+        (Outcome::TimedOut, Completion::RetryIn(wait)) => format!(
+            "{what} did not finish in time and was cancelled; retrying in {}",
+            format_ms(wait)
+        ),
+        (Outcome::TimedOut, _) => format!(
+            "{what} did not finish in time and was cancelled; gave up after {} attempts",
+            dispatch.attempt
+        ),
         (Outcome::Retry, Completion::RetryIn(wait)) => {
             format!("{what} will be retried in {}{detail}", format_ms(wait))
         }
@@ -613,12 +656,39 @@ fn observed(job: &ScanJob, scan: Scan) {
     if report.recovered {
         log(format!("{at}: the folder can be read again"));
     }
+    if !report.unreadable.is_empty() {
+        log(format!(
+            "{at}: cannot read {}; what is there is left as it was until it can be read",
+            listed(&report.unreadable)
+        ));
+    }
+    if !report.readable_again.is_empty() {
+        log(format!(
+            "{at}: can read {} again",
+            listed(&report.readable_again)
+        ));
+    }
     if report.overflowed {
         log(format!(
             "{at}: more than {} files and folders; those beyond the limit get no events",
             job.max_entries
         ));
     }
+}
+
+/// Paths for a log line: the first few, quoted, and how many more.
+fn listed(paths: &[String]) -> String {
+    const SHOWN: usize = 3;
+    let mut text = paths
+        .iter()
+        .take(SHOWN)
+        .map(|path| format!("'{path}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if paths.len() > SHOWN {
+        text.push_str(&format!(" and {} more", paths.len() - SHOWN));
+    }
+    text
 }
 
 enum Done {
@@ -658,8 +728,11 @@ impl RunGuest for Plugin {
                 );
             }
             for dispatch in ENGINE.with_borrow_mut(|engine| engine.poll(now)) {
+                let timeout_ms = ENGINE
+                    .with_borrow(|engine| engine.handler_timeout_ms(&dispatch.workload))
+                    .unwrap_or(u64::MAX / 1_000_000);
                 work.push(
-                    deliver(dispatch)
+                    deliver(dispatch, timeout_ms)
                         .map(|(dispatch, outcome, detail)| {
                             Done::Delivered(dispatch, outcome, detail)
                         })
