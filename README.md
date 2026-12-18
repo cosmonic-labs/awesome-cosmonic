@@ -139,7 +139,7 @@ For starting points maintained by Cosmonic rather than the community, see the [T
 
 CLIs, libraries, editor integrations, and developer tooling. Hosted projects live in [`tools/`](tools/).
 
-_Nothing here yet. [Add the first one](CONTRIBUTING.md)._
+- **ocr-service** (linked; source to follow): OCR tools for agents and people: an MCP server with an `ocr-service` skill, an HTTP API and a web UI that turn scanned PDFs and images into text and Markdown entirely in the sandbox, published as three public images: [`ocr-service-tiny`](https://github.com/orgs/cosmonic-labs/packages/container/package/components%2Focr-service-tiny) (PP-OCRv6 tiny, the default), [`ocr-service-medium`](https://github.com/orgs/cosmonic-labs/packages/container/package/components%2Focr-service-medium) (PP-OCRv6 medium, on the GPU when there is one, no model to install) and [`ocr-service-deep`](https://github.com/orgs/cosmonic-labs/packages/container/package/components%2Focr-service-deep) (PP-DocLayoutV4 plus PaddleOCR-VL 1.6 through Ollama, the most accurate). Rust, exports `wasi:http/handler@0.3.0` with no outbound network; for how these models compare, see the [PP-OCRv6 technical report](https://arxiv.org/abs/2612.04209) and [an outside comparison](https://medium.com/@bytefer/a-34-5m-ocr-model-just-beat-a-235b-giant-d4f81beeb7f0).
 
 ## Contributing
 
